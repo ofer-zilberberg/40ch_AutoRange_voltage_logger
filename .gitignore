@@ -1,0 +1,25 @@
+# runtime data
+logs/
+exports/
+setups/
+*.log
+
+# Processing export output (contains the embedded Java runtime, ~170 MB)
+windows-amd64/
+windows-*/
+linux-*/
+macos-*/
+application.*/
+build/
+source/
+
+# compiled installers (publish via GitHub Releases; GitHub rejects files > 100 MB)
+installer/*.exe
+installer/Output/
+*.msi
+
+# OS / editor
+Thumbs.db
+.DS_Store
+files.txt
+publish.ps1

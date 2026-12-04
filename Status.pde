@@ -1,0 +1,380 @@
+// =============================================================================
+// Status.pde - MANAGER: board status list, alarm overview (display only), named setups
+//   * One row per board: name, COM port, state, interval, logging, window open/closed, alarm.
+//     A click on a row brings that board's window to the front.
+//   * Alarms: the manager reads the ALARM(1)/(2) set-up of every board (channel, above/below, threshold,
+//     hysteresis) and compares it with the newest readings. Active alarms show as red text in the board's row and as a
+//     red "!" in the plot panel. Visual only (no sound). It is a calculation from the readings, not the board's own output pin.
+//   * Named setups: File -> "Save setup as name..." and File -> "Recall named setup" (list of the setups folder).
+// =============================================================================
+
+// ---- scaling: when the manager window is bigger than its normal size (maximized) everything is drawn larger ----
+float mgrS = 1;                                         // set every frame in mgrDraw
+float vw() {
+  return width / mgrS;
+}
+float vh() {
+  return height / mgrS;
+}
+float mx() {
+  return mouseX / mgrS;
+}
+float my() {
+  return mouseY / mgrS;
+}
+java.awt.MenuBar mgrMenuBar = null;
+float lastMenuS = 1;
+
+// the menu bar (File / View / Tools) gets a larger font when the window is maximized
+void setMenuFontRec(java.awt.MenuComponent mc, java.awt.Font f) {
+  mc.setFont(f);
+  if (mc instanceof java.awt.Menu) {
+    java.awt.Menu mn = (java.awt.Menu) mc;
+    for (int i = 0; i < mn.getItemCount(); i++) setMenuFontRec(mn.getItem(i), f);
+  }
+}
+
+void mgrMenuFontUpdate() {
+  if (mgrMenuBar == null || abs(mgrS - lastMenuS) < 0.1f) return;
+  lastMenuS = mgrS;
+  final java.awt.Font f = new java.awt.Font("Dialog", java.awt.Font.PLAIN, round(constrain(13 * mgrS, 13, 26)));
+  java.awt.EventQueue.invokeLater(new Runnable() {
+    public void run() {
+      try {
+        mgrMenuBar.setFont(f);
+        for (int i = 0; i < mgrMenuBar.getMenuCount(); i++) setMenuFontRec(mgrMenuBar.getMenu(i), f);
+      }
+      catch (Exception e) {
+      }
+    }
+  }
+  );
+}
+
+void mgrUpdateScale() {
+  float bw = plotOn ? PLOT_W : MGR_W, bh = plotOn ? PLOT_H : MGR_H;
+  mgrS = constrain(min(width / bw, height / bh), 1f, 2.2f);
+}
+
+static final float[] ALM_HYST = { 3.0f, 0.8f, 0.2f, 0.05f, 0.01f };      // same list as the hysteresis drop-down of a board window
+static final int ROW_Y0 = 88;
+static final int ROW_H  = 38;
+
+String mgrAlarmText(ChildInfo ci, int i) {
+  int[] a = ci.alm;
+  return "ALARM(" + (i + 1) + ") A[" + a[i * 4] + "] " + (a[i * 4 + 1] == 0 ? "above " : "below ") + nf(a[i * 4 + 2] / 1000f, 0, 3) + " V";
+}
+
+void mgrAlarmUpdate(ChildInfo ci) {
+  int[] a = ci.alm;
+  if (a == null || !ci.connected) {                    // set-up unknown or board lost: no alarm shown
+    ci.almOn[0] = false;
+    ci.almOn[1] = false;
+    return;
+  }
+  long nt = ci.newestTime();
+  if (nt == 0 || System.currentTimeMillis() - nt > 10000 + 3 * ci.lastIntervalMs()) return;     // no fresh reading: keep the last state
+  for (int i = 0; i < 2; i++) {
+    int ch = constrain(a[i * 4], 0, 9);
+    float thr = a[i * 4 + 2] / 1000f;
+    float hy = ALM_HYST[constrain(a[i * 4 + 3], 0, 4)];
+    float v = ci.lastValue(ch);
+    if (Float.isNaN(v)) v = 1000000f;                  // overload counts as "very high"
+    ci.almVal[i] = v;
+    boolean was = ci.almOn[i], on = was;
+    if (a[i * 4 + 1] == 0) {                           // above: sets over the threshold, clears hysteresis below it
+      if (v > thr) on = true;
+      else if (v < thr - hy) on = false;
+    } else {                                           // below
+      if (v < thr) on = true;
+      else if (v > thr + hy) on = false;
+    }
+    if (on != was) {
+      ci.almOn[i] = on;
+      mgrAct("Alarm " + plotBoardName(ci) + ": " + mgrAlarmText(ci, i) + (on ? " ACTIVE (reading " + nf(v, 0, 3) + " V)" : " cleared"));
+    }
+  }
+}
+
+void mgrDrawStatus(ArrayList<ChildInfo> cs) {
+  textAlign(LEFT, BASELINE);
+  noStroke();
+  boolean overAdd = mx() >= 20 && mx() <= 170 && my() >= 15 && my() <= 47;       // "Select boards" button
+  stroke(70, 70, 160);
+  fill(overAdd ? color(140, 140, 235) : color(120, 120, 220));
+  rect(20, 15, 150, 32, 4);
+  noStroke();
+  fill(255);
+  textSize(16);
+  textAlign(CENTER, CENTER);
+  text("Select boards", 95, 30);
+  textAlign(LEFT, BASELINE);
+  // ---- board rows ----
+  fill(0, 0, 95);
+  textSize(16);
+  text("Devices (" + cs.size() + " of " + MAX_DEVICES + ")", 20, 75);
+  fill(120);
+  textSize(11);
+  text("click a row = open its window / bring it to the front", 150, 75);
+  stroke(180);
+  line(20, 82, MGR_W - 20, 82);
+  noStroke();
+  for (int i = 0; i < cs.size(); i++) {
+    ChildInfo ci = cs.get(i);
+    float y0 = ROW_Y0 + i * ROW_H;
+    boolean al = ci.almOn[0] || ci.almOn[1];
+    boolean hover = mx() >= 14 && mx() <= MGR_W - 14 && my() >= y0 - 2 && my() < y0 + ROW_H - 6;
+    if (hover) {
+      fill(222, 232, 248);
+      rect(14, y0 - 2, MGR_W - 28, ROW_H - 4, 4);
+    }
+    String st = !ci.ready ? "Starting..." : ci.connected ? "Connected" : ci.scanning ? (ci.noBoard ? "No board - searching..." : "Searching...") : "NOT connected";
+    String nm = ci.dir.length() > 0 ? ci.dir : "(searching)";
+    if (nm.length() > 14) nm = nm.substring(0, 14) + "~";
+    fill(ci.connected ? color(0, 110, 0) : color(160, 60, 0));          // name and COM: never red (red = alarm text only)
+    textSize(15);
+    text("#" + (ci.id + 1) + "   " + nm + "   " + (ci.com.length() > 0 ? ci.com : "-"), 20, y0 + 14);
+    fill(ci.connected ? color(0, 110, 0) : color(160, 60, 0));
+    textAlign(RIGHT, BASELINE);
+    text(st, MGR_W - 20, y0 + 14);
+    textAlign(LEFT, BASELINE);
+    fill(90);
+    textSize(11);
+    text("interval " + (ci.intervalSec > 0 ? ci.intervalSec + " s" : "-") + "  |  log " + (ci.logOn ? "ON" : "off") + "  |  window " + (ci.shown ? "open" : "closed"), 20, y0 + 29);
+    if (al && ci.alm != null) {
+      int first = ci.almOn[0] ? 0 : 1;
+      String at = mgrAlarmText(ci, first) + (ci.almOn[0] && ci.almOn[1] ? "  +1" : "");
+      fill(190, 0, 0);
+      textAlign(RIGHT, BASELINE);
+      text(at, MGR_W - 20, y0 + 29);
+      textAlign(LEFT, BASELINE);
+    }
+  }
+  textSize(14);
+}
+
+// click on a board row: bring that window to the front
+boolean mgrRowClick() {
+  if (mx() >= 20 && mx() <= 170 && my() >= 15 && my() <= 47) {                 // Select boards
+    mgrAct("Menu: Select boards (button)");
+    mgrSelectBoardsDialog();
+    return true;
+  }
+  if (mx() < 14 || mx() > MGR_W - 14 || my() < ROW_Y0 - 2) return false;
+  int i = (int) ((my() - (ROW_Y0 - 2)) / ROW_H);
+  ArrayList<ChildInfo> cs = mgrChildren();
+  if (i < 0 || i >= cs.size()) return false;
+  if (my() >= ROW_Y0 - 2 + i * ROW_H + ROW_H - 4) return false;           // gap between rows
+  ChildInfo ci = cs.get(i);
+  if (!ci.shown) mgrToggleWindow(ci);                                          // closed: open it
+  else {
+    ci.send("FRONT");                                                          // open: bring it to the front
+    mgrAct("Status list: window of " + plotBoardName(ci) + " brought to the front");
+  }
+  return true;
+}
+
+// OPEN / CLOSE button: show or hide the board window (the board keeps running and logging while hidden)
+void mgrToggleWindow(ChildInfo ci) {
+  boolean on = !ci.shown;
+  ci.shown = on;                                                               // optimistic; the window confirms in its next STATE
+  ci.send("SHOW|" + (on ? 1 : 0));
+  mgrAct("Window of " + plotBoardName(ci) + (on ? " opened" : " closed") + " (by the user)");
+  if (on) autoTilePending = false;
+}
+
+// =============================================================================
+// NAMED SETUPS
+// =============================================================================
+java.awt.Menu mNamed;
+String namedMenuKey = "#not built yet#";
+long lastNamedMs = -10000;
+
+ArrayList<String> mgrNamedList() {
+  ArrayList<String> r = new ArrayList<String>();
+  File[] fs = mgrSetupsDir().listFiles();
+  if (fs != null) {
+    for (File f : fs) {
+      String n = f.getName();
+      if (f.isFile() && n.toLowerCase().endsWith(".msetup") && !n.equalsIgnoreCase("last_session.msetup")) r.add(n.substring(0, n.length() - 7));
+    }
+  }
+  Collections.sort(r, String.CASE_INSENSITIVE_ORDER);
+  return r;
+}
+
+// keeps File -> "Recall named setup" in step with the setups folder (checked every 5 s)
+void mgrRefreshNamedMenu() {
+  if (mNamed == null) return;
+  final ArrayList<String> names = mgrNamedList();
+  String key = String.join("|", names);
+  if (key.equals(namedMenuKey)) return;
+  namedMenuKey = key;
+  java.awt.EventQueue.invokeLater(new Runnable() {
+    public void run() {
+      try {
+        mNamed.removeAll();
+        if (names.size() == 0) {
+          java.awt.MenuItem none = new java.awt.MenuItem("(no named setups saved yet)");
+          none.setEnabled(false);
+          mNamed.add(none);
+        }
+        for (String n : names) mNamed.add(mgrMenuItem(n, "NSETUP:" + n));
+      }
+      catch (Exception e) {
+      }
+    }
+  }
+  );
+}
+
+void mgrSaveNamedDialog() {
+  java.awt.EventQueue.invokeLater(new Runnable() {
+    public void run() {
+      try {
+        java.awt.Component parent = mgrFrameObj();
+        String s = javax.swing.JOptionPane.showInputDialog(parent, "Name for this setup of all windows (for example Night run):", "Save setup as name", javax.swing.JOptionPane.PLAIN_MESSAGE);
+        if (s == null) return;
+        s = s.trim().replaceAll("[^A-Za-z0-9 _\\-]", "_");
+        if (s.length() == 0) return;
+        if (s.length() > 40) s = s.substring(0, 40);
+        File f = new File(mgrSetupsDir(), s + ".msetup");
+        if (f.exists() && javax.swing.JOptionPane.showConfirmDialog(parent, "A setup named \"" + s + "\" already exists. Replace it?", "Save setup", javax.swing.JOptionPane.YES_NO_OPTION) != javax.swing.JOptionPane.YES_OPTION) return;
+        mgrPendingSave = f;
+      }
+      catch (Exception e) {
+        managerMessage("Save setup: " + e.getMessage());
+      }
+    }
+  }
+  );
+}
+
+// =============================================================================
+// SELECT BOARDS: tick the boards to display (maximum MAX_DEVICES), OK applies, Cancel changes nothing
+// =============================================================================
+class SelEntry {
+  String serial = "", port = "", label = "";
+  ChildInfo ci = null;                                   // existing window of this board (null = none yet)
+  boolean on = false;
+}
+
+String mgrSelLabel(String nick, String port, String serial, String state) {
+  String sr = serial.length() > 12 ? serial.substring(0, 8) + "..." + serial.substring(serial.length() - 4) : serial;
+  return (nick.length() > 0 ? nick : "(no nickname)") + "      " + (port.length() > 0 ? port : "-") + "      serial " + (sr.length() > 0 ? sr : "-") + (state.length() > 0 ? "      " + state : "");
+}
+
+void mgrSelectBoardsDialog() {
+  final ArrayList<SelEntry> list = new ArrayList<SelEntry>();
+  HashSet<String> seen = new HashSet<String>();
+  for (ChildInfo ci : mgrChildren()) {                   // boards that already have a window
+    SelEntry e = new SelEntry();
+    e.ci = ci;
+    e.on = true;
+    e.serial = ci.serial;
+    e.port = ci.com;
+    String nick = ci.nick.length() > 0 ? ci.nick : (ci.serial.length() > 0 && nickMemory.get(ci.serial) != null ? nickMemory.get(ci.serial) : "");
+    e.label = mgrSelLabel(nick, ci.com, ci.serial, !ci.ready ? "starting..." : ci.connected ? "shown" : "not connected");
+    list.add(e);
+    if (ci.serial.length() > 0) seen.add(ci.serial);
+  }
+  for (String[] sg : mgrSignatureList(false)) {          // connected boards without a window
+    if (seen.contains(sg[1])) continue;
+    SelEntry e = new SelEntry();
+    e.serial = sg[1];
+    e.port = sg[0];
+    e.label = mgrSelLabel(nickMemory.get(sg[1]) != null ? nickMemory.get(sg[1]) : "", sg[0], sg[1], "");
+    list.add(e);
+  }
+  if (list.size() == 0) {
+    managerMessage("Select boards: no board is connected");
+    return;
+  }
+  java.awt.EventQueue.invokeLater(new Runnable() {
+    public void run() {
+      try {
+        java.awt.Component parent = mgrFrameObj();
+        final javax.swing.JCheckBox[] cb = new javax.swing.JCheckBox[list.size()];
+        javax.swing.JPanel p = new javax.swing.JPanel();
+        p.setLayout(new javax.swing.BoxLayout(p, javax.swing.BoxLayout.Y_AXIS));
+        p.setComponentOrientation(java.awt.ComponentOrientation.LEFT_TO_RIGHT);
+        p.add(new javax.swing.JLabel("Tick the boards to display (maximum " + MAX_DEVICES + "):"));
+        p.add(javax.swing.Box.createVerticalStrut(8));
+        for (int i = 0; i < cb.length; i++) {
+          cb[i] = new javax.swing.JCheckBox(list.get(i).label, list.get(i).on);
+          cb[i].setAlignmentX(java.awt.Component.LEFT_ALIGNMENT);
+          p.add(cb[i]);
+        }
+        java.awt.event.ItemListener lim = new java.awt.event.ItemListener() {
+          public void itemStateChanged(java.awt.event.ItemEvent ev) {
+            int cnt = 0;
+            for (javax.swing.JCheckBox c : cb) if (c.isSelected()) cnt++;
+            for (javax.swing.JCheckBox c : cb) c.setEnabled(c.isSelected() || cnt < MAX_DEVICES);      // 4 ticked: the others wait
+          }
+        };
+        for (javax.swing.JCheckBox c : cb) c.addItemListener(lim);
+        lim.itemStateChanged(null);
+        int r = javax.swing.JOptionPane.showConfirmDialog(parent, p, "Select boards", javax.swing.JOptionPane.OK_CANCEL_OPTION, javax.swing.JOptionPane.PLAIN_MESSAGE);
+        if (r != javax.swing.JOptionPane.OK_OPTION) return;                  // Cancel: nothing changes
+        ArrayList<SelEntry> remove = new ArrayList<SelEntry>(), add = new ArrayList<SelEntry>();
+        for (int i = 0; i < cb.length; i++) {
+          SelEntry e = list.get(i);
+          boolean want = cb[i].isSelected();
+          if (e.ci != null && !want) remove.add(e);
+          if (e.ci == null && want) add.add(e);
+        }
+        if (remove.size() == 0 && add.size() == 0) return;
+        if (remove.size() > 0) {
+          StringBuilder sb = new StringBuilder();
+          for (SelEntry e : remove) sb.append("\n   ").append(e.label.trim());
+          int ok = javax.swing.JOptionPane.showConfirmDialog(parent, "These boards will be removed. Their logging stops:" + sb, "Select boards",
+            javax.swing.JOptionPane.OK_CANCEL_OPTION, javax.swing.JOptionPane.WARNING_MESSAGE);
+          if (ok != javax.swing.JOptionPane.OK_OPTION) return;
+        }
+        for (SelEntry e : remove) {
+          e.ci.send("CLOSE");
+          mgrAct("Select boards: removed " + plotBoardName(e.ci) + " (" + e.port + ")");
+        }
+        spawnHidden = true;
+        for (SelEntry e : add) {
+          mgrSpawnChild(true, e.port, null);
+          mgrAct("Select boards: added " + e.port + " (serial " + e.serial + ")");
+        }
+        spawnHidden = false;
+        mgrWriteSelection(list, cb);
+        managerMessage("OK: boards selected (" + add.size() + " added, " + remove.size() + " removed)");
+      }
+      catch (Exception e) {
+        managerMessage("Select boards: " + e.getMessage());
+      }
+    }
+  }
+  );
+}
+
+// the choice is remembered: at the next start only the selected boards open (boards that were not known then open too)
+void mgrWriteSelection(ArrayList<SelEntry> list, javax.swing.JCheckBox[] cb) {
+  ArrayList<String> sel = new ArrayList<String>(), known = new ArrayList<String>();
+  for (int i = 0; i < list.size(); i++) {
+    String s = list.get(i).serial;
+    if (s.length() == 0) continue;
+    known.add(s);
+    if (cb[i].isSelected()) sel.add(s);
+  }
+  saveStrings(new File(mgrSetupsDir(), "selection.txt").getAbsolutePath(), new String[]{ "selected=" + String.join(",", sel), "known=" + String.join(",", known) });
+}
+
+ArrayList<String[]> mgrApplySavedSelection(ArrayList<String[]> sig) {
+  File f = new File(mgrSetupsDir(), "selection.txt");
+  if (!f.exists()) return sig;
+  String[] ls = loadStrings(f.getAbsolutePath());
+  if (ls == null) return sig;
+  HashSet<String> sel = new HashSet<String>(), known = new HashSet<String>();
+  for (String l : ls) {
+    if (l.startsWith("selected=")) for (String x : l.substring(9).split(",")) if (x.length() > 0) sel.add(x);
+    if (l.startsWith("known=")) for (String x : l.substring(6).split(",")) if (x.length() > 0) known.add(x);
+  }
+  ArrayList<String[]> r = new ArrayList<String[]>();
+  for (String[] sg : sig) if (sel.contains(sg[1]) || !known.contains(sg[1])) r.add(sg);
+  return r.size() > 0 ? r : sig;
+}
