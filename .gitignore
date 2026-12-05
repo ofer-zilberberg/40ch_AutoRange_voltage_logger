@@ -26,3 +26,4 @@ publish.ps1
 windows-arm64/
 windows-i586/
 installer/
+exports/
