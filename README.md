@@ -16,6 +16,8 @@ Measure from **0 V to +60 V DC** on every channel, with no range switches and no
 
 Run `ADC_40ch_USB_Logger_Setup_<version>.exe`. The Java runtime is included, so nothing else needs to be installed. The installer is currently not code-signed, so Windows SmartScreen may show a warning: choose **More info**, then **Run anyway**.
 
+**[User manual (Word document)](docs/Voltage_Logger_40ch_User_Manual.docx)**: the installer also adds it to the Start menu.
+
 ---
 
 ## Why you will like it

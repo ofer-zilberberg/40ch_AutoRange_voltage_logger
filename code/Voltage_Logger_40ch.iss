@@ -54,7 +54,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#ExportDir}\*"; DestDir: "{app}"; Excludes: "\java\jmods\*,\java\include\*,\java\lib\src.zip"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Icon, documents
 Source: "{#ProjectDir}\code\Analog_Logger.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#ProjectDir}\Voltage_Logger_40ch_User_Manual.docx"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "{#ProjectDir}\docs\Voltage_Logger_40ch_User_Manual.docx"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#ProjectDir}\README.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#ProjectDir}\LICENSE"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#ProjectDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}\docs"; Flags: ignoreversion
