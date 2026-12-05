@@ -33,8 +33,11 @@ if (-not $haveGh) {
     else { Fail "GitHub CLI is not installed. Run: winget install GitHub.cli   then: gh auth login" }
 }
 if ($haveGh) {
-    gh auth status *> $null
-    if ($LASTEXITCODE -ne 0) { Fail "Not logged in to GitHub. Run: gh auth login" }
+    $ErrorActionPreference = "Continue"
+    gh auth status 2>&1 | Out-Null
+    $loggedIn = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = "Stop"
+    if (-not $loggedIn) { Fail "Not logged in to GitHub. Run: gh auth login" }
 }
 
 if (-not (Test-Path $ProjectDir)) { Fail "Project folder not found: $ProjectDir" }
@@ -116,8 +119,11 @@ if ($sig.Status -ne "Valid") {
     $notes += "`n`nNote: this installer is not code-signed, so Windows SmartScreen may show a warning. Choose 'More info' > 'Run anyway'."
 }
 
-gh release view $tag *> $null
-if ($LASTEXITCODE -eq 0) {
+$ErrorActionPreference = "Continue"   # gh prints "release not found" to stderr; that is not an error here
+gh release view $tag 2>&1 | Out-Null
+$releaseExists = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = "Stop"
+if ($releaseExists) {
     Write-Host "Release $tag already exists - replacing the installer file."
     gh release upload $tag $installer --clobber
 } else {
@@ -126,4 +132,5 @@ if ($LASTEXITCODE -eq 0) {
 if ($LASTEXITCODE -ne 0) { Fail "Release step failed." }
 
 Write-Host "`nDone." -ForegroundColor Green
-gh release view $tag --web 2>$null
+$ErrorActionPreference = "Continue"
+gh release view $tag --web 2>&1 | Out-Null
