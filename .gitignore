@@ -23,3 +23,6 @@ Thumbs.db
 .DS_Store
 files.txt
 publish.ps1
+windows-arm64/
+windows-i586/
+installer/

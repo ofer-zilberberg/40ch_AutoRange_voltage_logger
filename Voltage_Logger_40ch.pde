@@ -1,8 +1,8 @@
 // =============================================================================
-// ADC_40ch_Logger.pde  -  MANAGER + start-up switch
+// Voltage_Logger_40ch.pde  -  MANAGER + start-up switch
 // Processing 4.3 + jSerialComm + G4P + grafica
 //
-// Tabs:  ADC_40ch_Logger.pde (this file) : manager window, menu, starts one process per board
+// Tabs:  Voltage_Logger_40ch.pde (this file) : manager window, menu, starts one process per board
 //        Device.pde                    : one board window (the former single-device sketch)
 //
 // The SAME program runs in two modes:
@@ -266,7 +266,7 @@ String mgrCmdText(String cmd) {
 }
 
 void mgrSetup() {
-  surface.setTitle("ADC Logger - Manager");
+  surface.setTitle("40ch Voltage Logger - Manager");
   mgrAct("Manager started");
   if (!DEBUG_CHILD_LOG) {                           // remove the old debug files
     File[] old = new File(sketchPath("logs")).listFiles();

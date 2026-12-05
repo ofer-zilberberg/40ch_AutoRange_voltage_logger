@@ -3928,7 +3928,7 @@ void updateTitle() {
   String st = isConnected() ? "connected" : (commState == CommState.AUTO_SCANNING ? (noBoard ? "searching, no board yet" : "searching") : "not connected");
   String nm = (deviceDirName != null) ? deviceDirName : "(no device yet)";
   String pn = (manualPortName != null) ? manualPortName : "";
-  surface.setTitle("ADC Logger #" + (winId + 1) + "   " + nm + "   " + pn + "   [" + st + "]");
+  surface.setTitle("Voltage Logger #" + (winId + 1) + "   " + nm + "   " + pn + "   [" + st + "]");
 }
 
 java.awt.Frame getFrameObj() {

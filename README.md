@@ -1,8 +1,8 @@
-# 40ch ADC Logger
+# 40ch Voltage Logger
 
 ### See up to 40 voltages at once. Log them. Plot them. Export them to Excel. No lab computer required.
 
-A compact, low-cost **10-channel auto-range voltage logger** and the PC software that turns up to **four of them into a 40-channel data-acquisition system**.
+A compact, low-cost **10-channel, non-isolated, unidirectional auto-range voltage logger** and the PC software that turns up to **four of them into a 40-channel data-acquisition system**.
 
 Measure from **0 V to +60 V DC** on every channel, with no range switches and no setup headaches. Use it on its own with its built-in screen and buttons, or connect it by USB and get live plots, automatic logging and daily Excel reports.
 
@@ -91,7 +91,7 @@ Plug in the USB cable. The software finds the board, starts logging and draws th
 | Item | Value |
 |------|-------|
 | Channels per board | 10 (A0 to A9) |
-| Input range | 0 to +60 V DC, non-isolated |
+| Input range | 0 to +60 V DC, unidirectional, non-isolated |
 | Ranges | Auto, 6 V or 60 V, per channel |
 | Basic accuracy | 0.15 % |
 | Accuracy after calibration | 0.05 % |
@@ -108,16 +108,10 @@ Plug in the USB cable. The software finds the board, starts logging and draws th
 
 ---
 
-## Download
-
-Windows installer: see the [Releases](https://github.com/ofer-zilberberg/40ch_AutoRange_voltage_logger/releases) page.
-
----
-
 ## Quick start
 
 1. Plug in the board (and up to three more) with USB cables.
-2. Start **ADC_40ch_Logger**. Each board is detected and named by its serial number.
+2. Start **Voltage_Logger_40ch**. Each board is detected and named by its serial number.
 3. Watch the readings and the combined plot. Logging starts automatically.
 4. Click a row (or its OPEN button) to open a board's own window.
 5. Find your daily report in the `exports` folder.
@@ -132,7 +126,7 @@ Windows installer: see the [Releases](https://github.com/ofer-zilberberg/40ch_Au
 | `setups/` | Saved setups, the last session, and your board selection. |
 | `exports/` | Daily Excel files `ADC_yyyy-MM-dd.xlsx`. |
 
-Run the program from a folder you can write to, for example `C:\ADC_Logger`, not Program Files.
+Run the program from a folder you can write to, for example `C:\Voltage_Logger`, not Program Files.
 
 ---
 
@@ -154,7 +148,7 @@ processing-java --sketch="<path>\ADC_USB_MULTI" --output="<path>\build" --varian
 
 | File | Content |
 |------|---------|
-| `ADC_40ch_Logger.pde` | Manager window, menus, board detection, launching of board windows |
+| `Voltage_Logger_40ch.pde` | Manager window, menus, board detection, launching of board windows |
 | `Device.pde` | One board: communication, board window, logging, alarms |
 | `Plot.pde` | Combined 40-channel plot |
 | `Status.pde` | Status list, interface scaling, alarm display, named setups, board selection |
@@ -167,34 +161,4 @@ processing-java --sketch="<path>\ADC_USB_MULTI" --output="<path>\build" --varian
 
 ## License
 
-**Software (this sketch):** MIT License, Copyright (c) 2026 Ofer Zilberberg.
-See the [`LICENSE`](LICENSE) file. You may use it with the 10-channel ADC loggers, copy it,
-modify it and redistribute it, including commercially, as long as the copyright notice and the
-license text are kept.
-
-**No warranty.** The software is provided "as is". The loggers are **non-isolated** measuring
-devices (0 to +60 V DC). The user is responsible for safe connection of signals and for the
-suitability of the system for their application. See the disclaimer in `LICENSE`.
-
-**Hardware and firmware.** The logger board, its enclosure and its firmware are **not** covered by
-the MIT License and remain the property of Ofer Zilberberg. Purchase of a device includes
-the right to use it with this software.
-
-**Third-party components.** This software is built with [Processing](https://processing.org)
-and uses the libraries below. They keep their own licenses, listed in
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
-
-| Component | License |
-|-----------|---------|
-| Processing core (`core.jar`) | LGPL v2.1 |
-| G4P (GUI for Processing), Peter Lager | LGPL v2.1 or later |
-| grafica, Javier Graciá Carpio | LGPL |
-| jSerialComm 2.11.4, Fazecast | Apache License 2.0 (dual-licensed with LGPL v3; used here under Apache 2.0) |
-| Java runtime (embedded) | GPL v2 with Classpath Exception (OpenJDK) |
-| JOGL, GlueGen, ANTLR, Kotlin stdlib, JetBrains annotations (shipped with Processing) | BSD-style / Apache 2.0 |
-
-The LGPL libraries are shipped unmodified as separate `.jar` files in the `lib` folder of the
-application. You may replace them with other compatible versions.
-
-*Processing is a project of the Processing Foundation. This software is not affiliated with
-or endorsed by the Processing Foundation.*
+To be decided. Add a `LICENSE` file before publishing.

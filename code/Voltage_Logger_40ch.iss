@@ -1,0 +1,69 @@
+; Inno Setup script for Voltage Logger 40ch (Processing export, Windows 64-bit)
+; Open in Inno Setup Compiler and press Ctrl+F9.
+; Before building: in Processing do File > Export Application > Windows (64-bit).
+
+#define MyAppName      "Voltage Logger 40ch"
+#define MyAppVersion   "1.1"
+#define MyAppPublisher "Chehano"
+#define MyAppExeName   "Voltage_Logger_40ch.exe"
+#define ProjectDir     "D:\Users\ofer_\Documents\Processing\ADC_USB_MULTI"
+#define ExportDir      ProjectDir + "\windows-amd64"
+
+[Setup]
+; IMPORTANT: if your previous installer (ADC_40ch_USB_Logger_Setup_1.0.exe) was built
+; from another .iss (check code\publish.ps1), copy its AppId here so this one upgrades it.
+AppId={{5A1C9E7B-3D42-4F86-A0B5-7E2D91C4F6A8}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+DefaultDirName={autopf}\{#MyAppName}
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+; Per-user install by default (no admin prompt, and the app can create its
+; own folders next to itself). The user can still choose "all users" in the dialog.
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+OutputDir={#ProjectDir}\installer
+OutputBaseFilename=ADC_40ch_USB_Logger_Setup_{#MyAppVersion}
+SetupIconFile={#ProjectDir}\code\Analog_Logger.ico
+UninstallDisplayIcon={app}\Analog_Logger.ico
+LicenseFile={#ProjectDir}\LICENSE
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+
+; --- Code signing (optional) ---------------------------------------------
+; Tools > Configure Sign Tools > Add, name it "mysigntool", command e.g.:
+; "C:\Program Files (x86)\Windows Kits\10\bin\10.0.22621.0\x64\signtool.exe" sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /a $f
+; Then remove the semicolons below.
+;SignTool=mysigntool
+;SignedUninstaller=yes
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[Files]
+; The exported app. The JDK extras (jmods, headers, src.zip) are not needed at runtime
+; and make the installer much bigger; remove the Excludes line if you want everything.
+Source: "{#ExportDir}\*"; DestDir: "{app}"; Excludes: "\java\jmods\*,\java\include\*,\java\lib\src.zip"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Icon, documents
+Source: "{#ProjectDir}\code\Analog_Logger.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ProjectDir}\Voltage_Logger_40ch_User_Manual.docx"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "{#ProjectDir}\README.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "{#ProjectDir}\LICENSE"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "{#ProjectDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\Analog_Logger.ico"
+Name: "{group}\User Manual"; Filename: "{app}\docs\Voltage_Logger_40ch_User_Manual.docx"
+Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\Analog_Logger.ico"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
