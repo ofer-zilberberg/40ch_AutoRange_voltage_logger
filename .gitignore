@@ -27,3 +27,6 @@ windows-arm64/
 windows-i586/
 installer/
 exports/
+publish*.ps1
+publish*.sh
+files*.txt

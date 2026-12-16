@@ -105,6 +105,7 @@ enum CommState {
 // =============================================================================
 int[]   ADC      = new int[12];   // raw ADC[0..11]
 int[]   ALR      = new int[3];    // raw ALARM[0..2]
+volatile boolean outCfgRx   = false;   // OUT set-up has been received from the board
 volatile boolean alarmCfgRx = false;   // ALARM set-up has been received from the board (the manager shows alarms only then)
 int[]   OUT      = new int[4];    // raw OUT[0..3]
 float[] floatADC = new float[10];
@@ -257,8 +258,8 @@ long lastRotationCheckMs = 0;
 // =============================================================================
 // LOGGING
 // =============================================================================
-PrintWriter sysLog     = null;
-PrintWriter adcLog     = null;
+volatile PrintWriter sysLog     = null;     // volatile: closed by exit() while other threads may still log
+volatile PrintWriter adcLog     = null;
 String      sysLogPath = "";
 String      adcLogPath = "";
 int         sysLogMonth = -1;
@@ -363,7 +364,8 @@ int clickPressX = 0, clickPressY = 0;
 // Drawing is paused BEFORE the first resize and resumed on mouse release, because
 // resizing while the draw thread renders can freeze Java's Windows buffer
 // (NullPointerException in PSurfaceAWT.render -> frozen window).
-// NOTE: draw() also drains the serial queue, so polling/logging pause while dragging.
+// NOTE: draw() also runs the data path (serial, polling, sampling, logging), so a drag timer runs
+// devicePump() while the thread is parked (startDragPump), otherwise samples would be missing.
 // -----------------------------------------------------------------------------
 static final int GRIP_SIZE = 24;       // hit area in window pixels
 volatile boolean gripDragging = false;
@@ -458,11 +460,15 @@ void installResizeGrip() {
           gripDragging = true;
           surface.pauseThread();
           waitDrawParked();
+          startDragPump();                     // keep polling / sampling / logging while draw() is parked
         }
       }
       public void mouseReleased(java.awt.event.MouseEvent e) {
         if (gripDragging) {
           gripDragging = false;
+          stopDragPump();
+          lastRxMs = millis();                 // polling was paused while dragging: do not treat the silence as a lost board
+          lastSeqMs = millis();
           surface.resumeThread();
         }
       }
@@ -543,18 +549,6 @@ void deviceDraw() {
     visInit = true;
     if (startHidden) applyVisible(false);
   }
-  sendStateIfDue();
-  // ORDER MATTERS: the queue is drained here BEFORE runCommStateMachine() checks any response
-  // timeout, so replies that arrived while draw() was stalled (window drag etc.) are processed first.
-  // Drain serial bytes on the main thread ONLY. This is what used to
-  // happen inside serialEvent() on jSerialComm's background thread —
-  // moving it here removes the race with mousePressed()/keyPressed()
-  // and G4P's own internal state.
-  Integer b;
-  while ((b = rxQueue.poll()) != null) {
-    receiveByte(b);
-  }
-
   // Apply any pending debug text update (must be on draw thread)
   if (debugAreaDirty) {
     debugAreaDirty = false;
@@ -621,6 +615,34 @@ void deviceDraw() {
     drawPlotLabels();           // own tooltip: flips left near the debug panel
   }
 
+  // Data path (serial, polling, sampling, log, manager data). Also run by the drag timer while the draw
+  // thread is parked for a window resize - see devicePump().
+  synchronized (pumpLock) {
+    devicePump();
+  }
+}  // end DRAW
+
+// -----------------------------------------------------------------------------
+// DATA PATH, no drawing: serial bytes -> frames, polling (communication state machine), the sampling timer
+// (local plot, ADC log, data for the manager's combined plot) and the status line for the manager.
+// It runs in draw() every frame. While the window is resized by the grip, draw() is parked (see the notes at
+// the resize grip), so a drag timer calls it instead: otherwise the board is not polled, no sample is taken and
+// the local plot, the log file and the manager's plot all get a gap for as long as the mouse button is held.
+// pumpLock keeps the draw thread and the drag timer from running it at the same time.
+// -----------------------------------------------------------------------------
+final Object pumpLock = new Object();
+
+void devicePump() {
+  sendStateIfDue();
+  // ORDER MATTERS: the queue is drained BEFORE runCommStateMachine() checks any response
+  // timeout, so replies that arrived while draw() was stalled (window drag etc.) are processed first.
+  // Serial bytes are drained here (draw thread or drag timer, never jSerialComm's own thread):
+  // this removes the race with mousePressed()/keyPressed() and G4P's own internal state.
+  Integer b;
+  while ((b = rxQueue.poll()) != null) {
+    receiveByte(b);
+  }
+
   // Communication state machine
   runCommStateMachine();
 
@@ -642,7 +664,33 @@ void deviceDraw() {
     appendAdcLog();
     sendPlotSample();
   }
-}  // end DRAW
+}
+
+java.util.Timer dragPumpTimer = null;
+
+void startDragPump() {
+  stopDragPump();
+  dragPumpTimer = new java.util.Timer("drag-pump", true);
+  dragPumpTimer.schedule(new java.util.TimerTask() {
+    public void run() {
+      try {
+        synchronized (pumpLock) {
+          if (gripDragging && !exiting) devicePump();
+        }
+      }
+      catch (Throwable t) {
+        println("Drag pump error: " + t);
+      }
+    }
+  }
+  , 30, 30);
+}
+
+void stopDragPump() {
+  java.util.Timer t = dragPumpTimer;
+  dragPumpTimer = null;
+  if (t != null) t.cancel();
+}
 
 // =============================================================================
 // GUI CONSTRUCTION
@@ -1205,7 +1253,7 @@ void resetLegendUser() {
 void commitAlarmThreshold(int i) {
   try {
     float val     = Float.parseFloat(alarmThresholdEdit[i].trim());
-    int   encoded = (int)(val * 1000.0f);
+    int   encoded = Math.round(val * 1000.0f);
     encoded = constrain(encoded, 10, 59990);
     // ======= check conflict ===========
 
@@ -1216,19 +1264,20 @@ void commitAlarmThreshold(int i) {
 
     // Convert the cleaned string directly to a float
     float HYSTvalue = float(cleanText);
+    float sentVal = encoded / 1000.0f;                       // the clamped value that is really sent to the board
     if (alarmDirectionDrop[i].getSelectedIndex() ==0) {  // if above
-      if (val <= HYSTvalue) {  // if not alowed
+      if (sentVal <= HYSTvalue) {  // if not alowed
         OK=false;
       }
     } else {                                                  // if below
-      if ((val + HYSTvalue) >= 60) {  // if not alowed
+      if ((sentVal + HYSTvalue) >= 60) {  // if not alowed
         OK=false;
       }
     }
     if (OK) {
       //      encodeAlarmConfigFromUI();
       ALR[i]                 = encoded;
-      alarmThresholdStr[i]   = String.format("%.3f", encoded / 1000.0f);
+      alarmThresholdStr[i]   = String.format(java.util.Locale.US, "%.3f", encoded / 1000.0f);
 
       logSys("Alarm "+i+" threshold changed to:"+ alarmThresholdStr[i]);
       logDebug("Alarm "+i+" threshold changed to:"+ alarmThresholdStr[i]);
@@ -1244,7 +1293,7 @@ void commitAlarmThreshold(int i) {
   }
   catch (Exception e) {
     // Restore last good value on parse error
-    alarmThresholdStr[i] = String.format("%.3f", ALR[i] / 1000.0f);
+    alarmThresholdStr[i] = String.format(java.util.Locale.US, "%.3f", ALR[i] / 1000.0f);
   }
 }
 
@@ -1295,13 +1344,13 @@ void commitOutThreshold(int i) {
     float val     = Float.parseFloat(OutThresholdEdit[i].trim());
     if (OutTypeDrop[i].getSelectedIndex() ==3) {  // if in DAC 0-5V mode
       factor = 10000.0;
-      int   encoded = (int)(val * factor);
+      int   encoded = Math.round(val * factor);
       encoded = constrain(encoded, 20, 59990);
       OUT[i]                 = encoded;
-      OutThresholdStr[i]   = String.format("%.4f", encoded / factor);
+      OutThresholdStr[i]   = String.format(java.util.Locale.US, "%.4f", encoded / factor);
     } else {                                      // if in OUT modes.
       factor = 1000.0;
-      int   encoded = (int)(val * factor);
+      int   encoded = Math.round(val * factor);
       encoded = constrain(encoded, 200, 59990);
       // ======= check conflict ===========
       boolean OK=true;
@@ -1311,19 +1360,20 @@ void commitOutThreshold(int i) {
 
       // Convert the cleaned string directly to a float
       float HYSTvalue = float(cleanText);
+      float sentVal = encoded / factor;                       // the clamped value that is really sent to the board
       if (OutDirectionDrop[i].getSelectedIndex() ==0) {  // if above
-        if (val <= HYSTvalue) {  // if not alowed
+        if (sentVal <= HYSTvalue) {  // if not alowed
           OK=false;
         }
       } else {                                                  // if below
-        if ((val + HYSTvalue) >= 60) {  // if not alowed
+        if ((sentVal + HYSTvalue) >= 60) {  // if not alowed
           OK=false;
         }
       }
       if (OK) {
         //      encodeOutConfigFromUI();
         OUT[i]                 = encoded;
-        OutThresholdStr[i]   = String.format("%.3f", encoded / factor);
+        OutThresholdStr[i]   = String.format(java.util.Locale.US, "%.3f", encoded / factor);
         OutThresholdEdit[i]   = OutThresholdStr[i];
         OutThresholdCursor[i] = OutThresholdStr[i].length();
         logSys("Out "+i+" threshold changed to:"+ OutThresholdStr[i]);
@@ -1340,8 +1390,9 @@ void commitOutThreshold(int i) {
     // ============ end not D/A 0-5V =========================
   }
   catch (Exception e) {
-    // Restore last good value on parse error
-    OutThresholdStr[i] = String.format("%.3f", OUT[i] / 1000.0f);
+    // Restore last good value on parse error (D/A mode: 4 digits, factor 10000)
+    boolean da = OutTypeDrop[i].getSelectedIndex() == 3;
+    OutThresholdStr[i] = String.format(java.util.Locale.US, da ? "%.4f" : "%.3f", OUT[i] / (da ? 10000.0f : 1000.0f));
   }
 }
 
@@ -1593,8 +1644,8 @@ void appendPlotSample() {
       fmt = legendTipName(i) + "=OVRLD";
     } else {
       fmt = (((ADC[10] >> i) & 1) == 1)
-        ? String.format("%s=%.3f", legendTipName(i), floatADC[i])
-        : String.format("%s=%.4f", legendTipName(i), floatADC[i]);
+        ? String.format(java.util.Locale.US, "%s=%.3f", legendTipName(i), floatADC[i])
+        : String.format(java.util.Locale.US, "%s=%.4f", legendTipName(i), floatADC[i]);
     }
     plotPoints[i].add(x, floatADC[i], fmt);
     if (plotPoints[i].getNPoints() > PLOT_BUF_SIZE) {
@@ -2116,6 +2167,7 @@ void onHandshakeSuccess() {
   }
   noBoard        = false;
   alarmCfgRx     = false;                            // the alarm set-up is read again from this board
+  outCfgRx       = false;
   scanOnly       = null;
   manualPortName = activePort.getSystemPortName();   // from now on this window stays on this port
   followSerial   = true;
@@ -2150,6 +2202,15 @@ void onHandshakeSuccess() {
 // FRAME PARSERS
 // =============================================================================
 void parseADCFrame(byte[] buf) {
+  int prev10 = ADC[10], prev11 = ADC[11];
+  parseADCFrameInner(buf);
+  if (writeGuard(0)) {                                 // keep what the user just chose; the readings above were scaled with the board's own bits
+    ADC[10] = prev10;
+    ADC[11] = prev11;
+  }
+}
+
+void parseADCFrameInner(byte[] buf) {
   for (int i = 0; i < 12; i++) {
     ADC[i] = ((buf[4 + i*2] & 0xFF) << 8) | (buf[5 + i*2] & 0xFF);
   }
@@ -2170,11 +2231,11 @@ void parseADCFrame(byte[] buf) {
       adcText[i].setText(s);
     } else {
       adcText[i].setText(is60V
-        ? String.format("A%d=%.3f", i, floatADC[i])
-        : String.format("A%d=%.4f", i, floatADC[i]));
+        ? String.format(java.util.Locale.US, "A%d=%.3f", i, floatADC[i])
+        : String.format(java.util.Locale.US, "A%d=%.4f", i, floatADC[i]));
     }
   }
-  updateRangeDropsFromADC10();
+  if (!writeGuard(0)) updateRangeDropsFromADC10();
 }
 
 void updateRangeDropsFromADC10() {
@@ -2187,6 +2248,7 @@ void updateRangeDropsFromADC10() {
 }
 
 void parseAlarmFrame(byte[] buf) {
+  if (alarmCfgRx && writeGuard(1)) return;             // the user's change is on its way to the board
   for (int i = 0; i < 3; i++) {
     ALR[i] = ((buf[4 + i*2] & 0xFF) << 8) | (buf[5 + i*2] & 0xFF);
   }
@@ -2197,8 +2259,8 @@ void parseAlarmFrame(byte[] buf) {
 void updateAlarmGUIFromALR() {
   float t0 = constrain(ALR[0] / 1000.0f, 0.010f, 59.990f);
   float t1 = constrain(ALR[1] / 1000.0f, 0.010f, 59.990f);
-  String s0 = String.format("%.3f", t0);
-  String s1 = String.format("%.3f", t1);
+  String s0 = String.format(java.util.Locale.US, "%.3f", t0);
+  String s1 = String.format(java.util.Locale.US, "%.3f", t1);
 
   // Only update display string when not being edited and value actually changed
   if (!alarmThresholdEditing[0] && !s0.equals(alarmThresholdStr[0]))
@@ -2223,9 +2285,11 @@ void updateAlarmGUIFromALR() {
 }
 
 void parseOutFrame(byte[] buf) {
+  if (outCfgRx && writeGuard(2)) return;
   for (int i = 0; i < 4; i++) {
     OUT[i] = ((buf[4 + i*2] & 0xFF) << 8) | (buf[5 + i*2] & 0xFF);
   }
+  outCfgRx = true;
   updateOutGUIFromOUT();
 }
 
@@ -2235,17 +2299,17 @@ void updateOutGUIFromOUT() {
   String s0, s1;
   if (OutTypeDrop[0].getSelectedIndex() ==3) {
     t0 = constrain(OUT[0] / 10000.0f, 0.020f, 5.9999f);
-    s0 = String.format("%.4f", t0);
+    s0 = String.format(java.util.Locale.US, "%.4f", t0);
   } else {
     t0 = constrain(OUT[0] / 1000.0f, 0.200f, 59.999f);
-    s0 = String.format("%.3f", t0);
+    s0 = String.format(java.util.Locale.US, "%.3f", t0);
   }
   if (OutTypeDrop[1].getSelectedIndex() ==3) {
     t1 = constrain(OUT[1] / 10000.0f, 0.020f, 5.9999f);
-    s1 = String.format("%.4f", t1);
+    s1 = String.format(java.util.Locale.US, "%.4f", t1);
   } else {
     t1 = constrain(OUT[1] / 1000.0f, 0.200f, 59.999f);
-    s1 = String.format("%.3f", t1);
+    s1 = String.format(java.util.Locale.US, "%.3f", t1);
   }
   // ======== end section to support D/A 0-5V output ==========
   // Only update display string when not being edited and value actually changed
@@ -2291,7 +2355,16 @@ void sendBytes(byte[] data) {
 // Queue a frame for the device. A newer frame of the same type replaces an
 // older waiting one (same behaviour as before), but different types now
 // wait in line instead of overwriting each other.
+// A frame the user just wrote (range / alarm / out) is not overwritten by the board's older read-back for a moment:
+// otherwise a quick second change is built from the reverted value and the first change is lost.
+static final long WRITE_GUARD_MS = 1500;
+final long[] guiWriteMs = new long[3];                 // [0] range, [1] alarm, [2] out: millis() of the last queued write
+boolean writeGuard(int kind) {
+  return millis() - guiWriteMs[kind] < WRITE_GUARD_MS;
+}
+
 synchronized void queueGuiFrame(byte[] frame) {
+  if (frame.length > 3 && frame[2] == 'W' && frame[3] >= 0 && frame[3] <= 2) guiWriteMs[frame[3]] = millis();
   for (int i = guiFrameQueue.size() - 1; i >= 0; i--) {
     if (guiFrameQueue.get(i)[3] == frame[3]) guiFrameQueue.remove(i);
   }
@@ -2370,7 +2443,7 @@ void encodeAlarmConfigFromUI() {
       : alarmThresholdStr[i].trim();
     try {
       float val     = Float.parseFloat(t);
-      int   encoded = (int)(val * 1000.0f);
+      int   encoded = Math.round(val * 1000.0f);
       encoded = constrain(encoded, 10, 59990);
       ALR[i] = encoded;
     }
@@ -2410,16 +2483,16 @@ void encodeOutConfigFromUI() {
       float factor=1000.0;
       if (OutTypeDrop[i].getSelectedIndex() ==3) {  // if type =5V range
         factor = 10000.0;                           // volt=int/factor = 50000/10000=5.0000
-        int   encoded = (int)(val * factor);        // float to int
+        int   encoded = Math.round(val * factor);        // float to int
         encoded = constrain(encoded, 20, 59990);    // clamp treshold within range
         OUT[i]                 = encoded;           // update treshold variable
-        OutThresholdStr[i]   = String.format("%.4f", encoded / factor); // commit new value.
+        OutThresholdStr[i]   = String.format(java.util.Locale.US, "%.4f", encoded / factor); // commit new value.
       } else {                                      // if other type
         factor = 1000.0;                            // use normal factor
-        int   encoded = (int)(val * factor);
+        int   encoded = Math.round(val * factor);
         encoded = constrain(encoded, 200, 59990);
         OUT[i]                 = encoded;
-        OutThresholdStr[i]   = String.format("%.3f", encoded / factor);
+        OutThresholdStr[i]   = String.format(java.util.Locale.US, "%.3f", encoded / factor);
       }
       // =============== end new ===========
     }
@@ -2639,15 +2712,17 @@ void saveSetup(File f) {
 
 // The setup of this window as text lines (also used by the manager's "Save setup (all windows)")
 ArrayList<String> buildSetupLines() {
-  encodeAlarmConfigFromUI();     // make ALR[] match what the screen shows
-  encodeOutConfigFromUI();       // make OUT[] match what the screen shows
+  // Alarm / output set-up is saved only after it was read from the board: before that the screen shows defaults,
+  // and a setup file holding them would overwrite the board's real settings the next time it is applied.
+  if (alarmCfgRx) encodeAlarmConfigFromUI();     // make ALR[] match what the screen shows
+  if (outCfgRx)   encodeOutConfigFromUI();       // make OUT[] match what the screen shows
 
   ArrayList<String> L = new ArrayList<String>();
   L.add("# AnalogLoggerMonitor setup file");
   L.add("version=" + SETUP_VERSION);
   for (int i = 0; i < 10; i++) L.add("range" + i + "=" + rangeDrop[i].getSelectedIndex());   // 0=AUTO 1=6V 2=60V
-  for (int i = 0; i < 3; i++)  L.add("alr" + i + "=" + ALR[i]);
-  for (int i = 0; i < 4; i++)  L.add("out" + i + "=" + OUT[i]);
+  if (alarmCfgRx) for (int i = 0; i < 3; i++) L.add("alr" + i + "=" + ALR[i]);
+  if (outCfgRx)   for (int i = 0; i < 4; i++) L.add("out" + i + "=" + OUT[i]);
   L.add("interval=" + intervalSeconds);
   L.add("logName=" + (logNameEditing ? sanitizeLogName(logNameEdit) : logPrefix));
   for (int i = 0; i < 10; i++) L.add("legendName" + i + "=" + PlotLegendUser[i]);
@@ -2754,8 +2829,8 @@ void applySetupLines(String[] lines, String shortName, String fullName) {
   // 6) send to the device when connected
   if (isConnected()) {
     queueGuiFrame(buildRangeFrame());
-    queueGuiFrame(buildAlarmWriteFrame());
-    queueGuiFrame(buildOutWriteFrame());
+    if (m.containsKey("alr0") || alarmCfgRx) queueGuiFrame(buildAlarmWriteFrame());   // never write unread defaults to the board
+    if (m.containsKey("out0") || outCfgRx)   queueGuiFrame(buildOutWriteFrame());
   }
 
   logSys("Setup loaded from " + fullName);
@@ -2839,6 +2914,7 @@ public void handleAlarmDirectionEvents(GDropList source, GEvent event) {
       logDebug("Alarm "+number+" direction changed conflict, rejected: "+alarmDirectionDrop[number].getSelectedText());
       logSys("Alarm "+number+" direction changed conflict, rejected: "+alarmDirectionDrop[number].getSelectedText());
       println(year() + ":" + month() + ":" + day() + "; " + hour()+ ":" + minute()+ ":" + second()+ "- "+"Alarm "+number+" direction changed conflict, rejected: "+alarmDirectionDrop[number].getSelectedText());
+      updateAlarmGUIFromALR();                         // put the dropdown back: the rejected value must not be sent with a later change
     }
   }
   catch (Exception e) {
@@ -2881,6 +2957,7 @@ public void handleAlarmHystEvents(GDropList source, GEvent event) {
       logSys("Alarm "+number+" hysteresis changed conflict, rejected:"+ alarmHystDrop[number].getSelectedText());
       logDebug("Alarm "+number+" hysteresis changed conflict, rejected:"+ alarmHystDrop[number].getSelectedText());
       println(year() + ":" + month() + ":" + day() + "; " + hour()+ ":" + minute()+ ":" + second()+ "- "+"Alarm "+number+" hysteresis changed conflict, rejected:"+ alarmHystDrop[number].getSelectedText());
+      updateAlarmGUIFromALR();
     }
   }
   catch (Exception e) {
@@ -2934,6 +3011,7 @@ public void handleOutDirectionEvents(GDropList source, GEvent event) {
         OK=false;
       }
     }
+    if (OutTypeDrop[number].getSelectedIndex() == 3) OK = true;      // 5 V D/A output: no hysteresis (same exemption as the hysteresis handler)
     if (OK) {
       encodeOutConfigFromUI();
       logDebug("Out "+number+" direction changed to:"+OutDirectionDrop[number].getSelectedText());
@@ -2944,6 +3022,7 @@ public void handleOutDirectionEvents(GDropList source, GEvent event) {
       logDebug("Out "+number+" direction changed conflict, rejected: "+OutDirectionDrop[number].getSelectedText());
       logSys("Out "+number+" direction changed conflict, rejected: "+OutDirectionDrop[number].getSelectedText());
       println(year() + ":" + month() + ":" + day() + "; " + hour()+ ":" + minute()+ ":" + second()+ "- "+"Out "+number+" direction changed conflict, rejected: "+OutDirectionDrop[number].getSelectedText());
+      updateOutGUIFromOUT();
     }
     // ===================================
   }
@@ -2987,8 +3066,9 @@ public void handleOutHystEvents(GDropList source, GEvent event) {
         if (isConnected()) queueGuiFrame(buildOutWriteFrame());
       } else {
         logSys("Out "+number+" hysteresis changed conflict, rejected:"+ OutHystDrop[number].getSelectedText());
-        logDebug("Alarm "+number+" hysteresis changed conflict, rejected:"+ OutHystDrop[number].getSelectedText());
+        logDebug("Out "+number+" hysteresis changed conflict, rejected:"+ OutHystDrop[number].getSelectedText());
         println(year() + ":" + month() + ":" + day() + "; " + hour()+ ":" + minute()+ ":" + second()+ "- "+"Out "+number+" hysteresis changed conflict, rejected:"+ OutHystDrop[number].getSelectedText());
+        updateOutGUIFromOUT();
       }
     } else {                              // if type =5V D/A
       encodeOutConfigFromUI();
@@ -3121,7 +3201,7 @@ String logDir() {
 void openSysLog() {
   Calendar c = Calendar.getInstance();
   sysLogMonth = c.get(Calendar.MONTH);
-  String fname = String.format("SYS-DATA_%02d-%02d-%04d.log",
+  String fname = String.format(java.util.Locale.US, "SYS-DATA_%02d-%02d-%04d.log",
     c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.MONTH) + 1, c.get(Calendar.YEAR));
   sysLogPath = logDir() + fname;
   try {
@@ -3145,7 +3225,7 @@ void openAdcLog(String reason) {
   }
   Calendar c = Calendar.getInstance();
   adcLogDay = c.get(Calendar.DAY_OF_MONTH);
-  String fname = String.format("%s_%02d-%02d-%04d.log", logPrefix,
+  String fname = String.format(java.util.Locale.US, "%s_%02d-%02d-%04d.log", logPrefix,
     c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.MONTH) + 1, c.get(Calendar.YEAR));
   adcLogPath = logDir() + fname;
   try {
@@ -3303,12 +3383,14 @@ void handleLogNameKey() {
 
 void logSys(String msg) {
   String ts = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date());
-  if (sysLog == null) {                            // folder not known yet: keep the line
+  if (sysLog == null) {                            // folder not known yet (or already closed): keep the line
     if (pendingSys.size() < 200) pendingSys.add(ts + " | " + msg);
     return;
   }
-  sysLog.println(ts + " | " + msg);
-  sysLog.flush();
+  PrintWriter sl = sysLog;                         // local copy: another thread may close it meanwhile
+  if (sl == null) return;
+  sl.println(ts + " | " + msg);
+  sl.flush();
 }
 
 void appendAdcLog() {
@@ -3327,24 +3409,26 @@ void appendAdcLog() {
   for (int i = 0; i < 10; i++) {
     boolean is60V = ((ADC[10] >> i) & 1) == 1;
     if (adcOvrld[i]) sb.append("OVRLD");
-    else sb.append(is60V ? String.format("%.3f", floatADC[i]) : String.format("%.4f", floatADC[i]));
+    else sb.append(is60V ? String.format(java.util.Locale.US, "%.3f", floatADC[i]) : String.format(java.util.Locale.US, "%.4f", floatADC[i]));
     sb.append(",");
   }
-  sb.append(String.format("0x%04X", ADC[10]));
+  sb.append(String.format(java.util.Locale.US, "0x%04X", ADC[10]));
   sb.append(",");
-  sb.append(String.format("0x%04X", ADC[11]));
+  sb.append(String.format(java.util.Locale.US, "0x%04X", ADC[11]));
   adcLog.println(sb.toString());
   adcLog.flush();
 }
 
 void appendAdcLogLine(String msg) {
-  if (adcLog == null) return;
+  PrintWriter al = adcLog;
+  if (al == null) return;
   String ts = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date());
-  adcLog.println(ts + " | " + msg);
-  adcLog.flush();
+  al.println(ts + " | " + msg);
+  al.flush();
 }
 
 void checkLogRotation() {
+  if (exiting) return;                              // closing: never reopen a log file
   Calendar c        = Calendar.getInstance();
   int      curMonth = c.get(Calendar.MONTH);
   int      curDay   = c.get(Calendar.DAY_OF_MONTH);
@@ -3415,7 +3499,8 @@ boolean      followSerial  = false; // true: after a disconnect look for the boa
 ArrayList<String> pendingSys = new ArrayList<String>();   // SYS-log lines kept until the folder is known
 volatile HashSet<String> ownedByOthers = new HashSet<String>();   // serial numbers used by other windows
 long         stateSentMs = 0;
-boolean      exiting = false;
+volatile boolean exiting = false;
+volatile boolean pendingClose = false;   // CLOSE from the manager: exit() must run on the draw thread, not on the socket thread
 long         connectedMs = 0;       // millis() of the last successful handshake
 String       startNick = "", startNickSerial = "";   // nickname restored at start-up
 String       startSetupText = null;                  // setup restored at start-up (applied after the first connection)
@@ -3438,8 +3523,11 @@ boolean          visInit         = false;
 volatile boolean pendingFactory  = false;
 volatile boolean topOn           = false;
 
-java.net.Socket ipcSock = null;
-PrintWriter     ipcOut  = null;
+volatile java.net.Socket ipcSock = null;
+volatile PrintWriter     ipcOut  = null;
+// Lines for the manager go through a queue and a writer thread: a slow or stuck manager can no longer block
+// draw() or the serial thread (they used to wait on the same monitor as logDebug / queueGuiFrame).
+final java.util.concurrent.LinkedBlockingQueue<String> ipcQueue = new java.util.concurrent.LinkedBlockingQueue<String>(2000);
 
 void ipcStart() {
   if (mgrPort <= 0) return;
@@ -3447,7 +3535,25 @@ void ipcStart() {
     public void run() {
       try {
         ipcSock = new java.net.Socket(java.net.InetAddress.getLoopbackAddress(), mgrPort);
-        ipcOut  = new PrintWriter(new OutputStreamWriter(ipcSock.getOutputStream(), "UTF-8"), true);
+        final PrintWriter pw = new PrintWriter(new OutputStreamWriter(ipcSock.getOutputStream(), "UTF-8"), true);
+        ipcQueue.clear();
+        ipcOut  = pw;
+        Thread wt = new Thread(new Runnable() {
+          public void run() {
+            try {
+              while (true) {
+                String l = ipcQueue.take();
+                pw.println(l);
+                if (pw.checkError()) break;                 // manager gone: the reader loop ends too
+              }
+            }
+            catch (InterruptedException e) {
+            }
+          }
+        }
+        );
+        wt.setDaemon(true);
+        wt.start();
         ipcSend("HELLO|" + winId);
         BufferedReader r = new BufferedReader(new InputStreamReader(ipcSock.getInputStream(), "UTF-8"));
         String line;
@@ -3457,7 +3563,7 @@ void ipcStart() {
         println("IPC error: " + e.getMessage());
       }
       // manager closed the connection (or died): this window ends too
-      if (!exiting) exit();
+      requestClose();
     }
   }
   );
@@ -3465,8 +3571,21 @@ void ipcStart() {
   t.start();
 }
 
-synchronized void ipcSend(String line) {
-  if (ipcOut != null) ipcOut.println(line);
+// exit() must run on the draw thread (it closes the logs and the serial port that draw() is using).
+// If draw() does not pick the request up within 3 s (stuck or paused), exit from here as a fallback.
+void requestClose() {
+  if (exiting) return;
+  pendingClose = true;
+  try {
+    for (int i = 0; i < 30 && !exiting; i++) Thread.sleep(100);
+  }
+  catch (InterruptedException e) {
+  }
+  if (!exiting) exit();
+}
+
+void ipcSend(String line) {
+  if (ipcOut != null) ipcQueue.offer(line);       // queue full (manager not reading): the line is dropped, never blocks
 }
 
 void ipcHandle(String line) {
@@ -3505,7 +3624,7 @@ void ipcHandle(String line) {
     } else if (p[0].equals("SENDTIME")) {
       pendingSendTime = true;
     } else if (p[0].equals("CLOSE")) {
-      exit();
+      requestClose();
     }
   }
   catch (Exception e) {
@@ -3619,6 +3738,11 @@ void installCloseHide() {
 }
 
 void processManagerRequests() {
+  if (pendingClose && !exiting) {
+    pendingClose = false;
+    exit();
+    return;
+  }
   if (pendingShow >= 0) {
     boolean on = (pendingShow == 1);
     pendingShow = -1;
@@ -3988,6 +4112,7 @@ void arrangeSelf(final int x, final int y, final int cellW, final int cellH) {
       } else {
         logDebug("Arrange skipped: the draw thread was busy (press Tile / Cascade again)");
       }
+      lastRxMs = millis();                     // draw was parked: the board was not polled meanwhile
       surface.resumeThread();
       if (f != null) f.toFront();
     }

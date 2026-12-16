@@ -32,6 +32,7 @@ int     winId   = 0;
 boolean oneShot = false;     // board window made by "Add device": closes itself if no board answers
 int     mgrPort = 0;         // manager's local port (board windows only)
 
+static final String APP_VERSION = "1.2";   // keep in step with MyAppVersion in code/Voltage_Logger_40ch.iss
 static final int MAX_DEVICES = 4;
 // Corner layout: manager at the top-right, board windows start at the top-left and cascade right/down.
 // Set to false to swap (manager top-left, board windows from the top-right).
@@ -266,7 +267,7 @@ String mgrCmdText(String cmd) {
 }
 
 void mgrSetup() {
-  surface.setTitle("40ch Voltage Logger - Manager");
+  surface.setTitle("40ch Voltage Logger v" + APP_VERSION + " - Manager");
   mgrAct("Manager started");
   if (!DEBUG_CHILD_LOG) {                           // remove the old debug files
     File[] old = new File(sketchPath("logs")).listFiles();
@@ -436,10 +437,7 @@ void mgrStartWindows() {
     spawnHidden = false;
     if (restore) managerMessage("OK: same boards as last time - previous setup and names restored");
     autoPlotPending = true;                               // combined plot is the default view, even with one board
-    if (n >= 2) {
-      autoExportOn = true;
-      lastAutoXlMs = millis();
-    }
+    lastAutoXlMs = millis();
   }
   if (sig.size() > MAX_DEVICES) managerMessage(sig.size() + " boards found, only " + MAX_DEVICES + " are shown - use \"Select boards\" to choose");
 }
@@ -1036,7 +1034,7 @@ void mgrHandleMenuCmd(String cmd) {
 
 boolean notifyOn = true;
 boolean autoPlotPending = false;       // more than one board at start: open the combined plot once the windows are ready
-boolean autoExportOn = false;          // periodic Excel export of today's file (on when more than one board at start)
+boolean autoExportOn = true;           // periodic Excel export of today's file (on by default; Tools > Auto-export Excel switches it off)
 long    lastAutoXlMs = 0;
 java.awt.CheckboxMenuItem miAutoXl;
 long lastCloseAllMs = -100000;
@@ -1154,7 +1152,7 @@ void mgrBuildMenu() {
     mTools.addSeparator();
     mTools.add(mgrMenuItem("Delete old logs...", "PURGE"));
     mTools.addSeparator();
-    miAutoXl = new java.awt.CheckboxMenuItem("Auto-export Excel (every 1 min)", false);
+    miAutoXl = new java.awt.CheckboxMenuItem("Auto-export Excel (every 1 min)", autoExportOn);
     miAutoXl.addItemListener(new java.awt.event.ItemListener() {
       public void itemStateChanged(java.awt.event.ItemEvent e) {
         menuCmds.add(miAutoXl.getState() ? "AUTOXL1" : "AUTOXL0");

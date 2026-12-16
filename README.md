@@ -16,7 +16,7 @@ Measure from **0 V to +60 V DC** on every channel, with no range switches and no
 
 Run `ADC_40ch_USB_Logger_Setup_<version>.exe`. The Java runtime is included, so nothing else needs to be installed. The installer is currently not code-signed, so Windows SmartScreen may show a warning: choose **More info**, then **Run anyway**.
 
-**[User manual (Word document)](docs/Voltage_Logger_40ch_User_Manual.docx)**: the installer also adds it to the Start menu.
+**[User manual (Word document)](Docs/Voltage_Logger_40ch_User_Manual.docx)**: the installer also adds it to the Start menu.
 
 ---
 
@@ -80,7 +80,7 @@ Plug in the USB cable. The software finds the board, starts logging and draws th
 
 ### Excel export: one file per day
 
-- Written automatically every minute and again when you close the program (on by default with two or more boards).
+- Written automatically every minute and again when you close the program (on by default, switch it off in Tools → Auto-export Excel).
 - Sheets: **All boards**, **Events**, **Activity** (what the user did and when) and **Summary**.
 - Gaps in the data are collapsed into single rows, and each board is named in full (nickname and serial number).
 - No dialogs. If the file is open in Excel, a safe fallback name is used instead.
@@ -138,9 +138,9 @@ The folders are created next to the program, so it must run from a folder you ca
 
 ## For developers
 
-The software is a Processing 4.3 sketch.
+The software is a Processing 4 sketch (the released build is made with Processing 4.5.8).
 
-**Requirements:** Processing 4.3, the **G4P** and **grafica** libraries (Sketch → Import Library → Manage Libraries) and jSerialComm 2.11.4 (already in `code/`).
+**Requirements:** Processing 4.5, the **G4P** and **grafica** libraries (Sketch → Import Library → Manage Libraries) and jSerialComm 2.11.4 (already in `code/`).
 
 **Folder name:** Processing requires the sketch folder to have the same name as its main file. After cloning or downloading this repository, rename the folder to `Voltage_Logger_40ch` before opening `Voltage_Logger_40ch.pde`. (Otherwise Processing offers to move the files into a correctly named folder.)
 

@@ -3,11 +3,19 @@
 ; Before building: in Processing do File > Export Application > Windows (64-bit).
 
 #define MyAppName      "Voltage Logger 40ch"
-#define MyAppVersion   "1.1"
+#define MyAppVersion   "1.2"
 #define MyAppPublisher "Chehano"
-#define MyAppExeName   "Voltage_Logger_40ch.exe"
 #define ProjectDir     "D:\Users\ofer_\Documents\Processing\ADC_USB_MULTI"
 #define ExportDir      ProjectDir + "\windows-amd64"
+; Processing names the exported .exe after the sketch FOLDER (ADC_USB_MULTI.exe here, Voltage_Logger_40ch.exe if the
+; folder is renamed as the README describes). Use whichever the export produced, so the shortcuts always work.
+#if FileExists(ExportDir + "\Voltage_Logger_40ch.exe")
+  #define MyAppExeName "Voltage_Logger_40ch.exe"
+#elif FileExists(ExportDir + "\ADC_USB_MULTI.exe")
+  #define MyAppExeName "ADC_USB_MULTI.exe"
+#else
+  #error No exported .exe found in windows-amd64: in Processing do File > Export Application > Windows (64-bit) first.
+#endif
 
 [Setup]
 ; IMPORTANT: if your previous installer (ADC_40ch_USB_Logger_Setup_1.0.exe) was built

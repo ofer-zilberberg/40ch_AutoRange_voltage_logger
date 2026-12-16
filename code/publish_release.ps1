@@ -8,13 +8,13 @@
     - GitHub CLI:  winget install GitHub.cli     then:  gh auth login
 
   Usage (PowerShell):
-    powershell -ExecutionPolicy Bypass -File .\publish_release.ps1 -Version 1.1
-    powershell -ExecutionPolicy Bypass -File .\publish_release.ps1 -Version 1.1 -SkipRelease
+    powershell -ExecutionPolicy Bypass -File .\publish_release.ps1 -Version 1.2
+    powershell -ExecutionPolicy Bypass -File .\publish_release.ps1 -Version 1.2 -SkipRelease
 #>
 param(
-    [string]$Version    = "1.1",
+    [string]$Version    = "1.2",
     [string]$ProjectDir = "D:\Users\ofer_\Documents\Processing\ADC_USB_MULTI",
-    [string]$RepoName   = "ADC_USB_MULTI",
+    [string]$RepoName   = "40ch_AutoRange_voltage_logger",
     [string]$Message    = "",
     [switch]$SkipRelease
 )

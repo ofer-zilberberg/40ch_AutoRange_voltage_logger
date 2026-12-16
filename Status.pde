@@ -60,8 +60,8 @@ static final float[] ALM_HYST = { 3.0f, 0.8f, 0.2f, 0.05f, 0.01f };      // same
 static final int ROW_Y0 = 88;
 static final int ROW_H  = 38;
 
-String mgrAlarmText(ChildInfo ci, int i) {
-  int[] a = ci.alm;
+// a = snapshot of ci.alm taken by the caller (the reader thread may set ci.alm to null at any time)
+String mgrAlarmText(int[] a, int i) {
   return "ALARM(" + (i + 1) + ") A[" + a[i * 4] + "] " + (a[i * 4 + 1] == 0 ? "above " : "below ") + nf(a[i * 4 + 2] / 1000f, 0, 3) + " V";
 }
 
@@ -91,7 +91,7 @@ void mgrAlarmUpdate(ChildInfo ci) {
     }
     if (on != was) {
       ci.almOn[i] = on;
-      mgrAct("Alarm " + plotBoardName(ci) + ": " + mgrAlarmText(ci, i) + (on ? " ACTIVE (reading " + nf(v, 0, 3) + " V)" : " cleared"));
+      mgrAct("Alarm " + plotBoardName(ci) + ": " + mgrAlarmText(a, i) + (on ? " ACTIVE (reading " + nf(v, 0, 3) + " V)" : " cleared"));
     }
   }
 }
@@ -141,9 +141,10 @@ void mgrDrawStatus(ArrayList<ChildInfo> cs) {
     fill(90);
     textSize(11);
     text("interval " + (ci.intervalSec > 0 ? ci.intervalSec + " s" : "-") + "  |  log " + (ci.logOn ? "ON" : "off") + "  |  window " + (ci.shown ? "open" : "closed"), 20, y0 + 29);
-    if (al && ci.alm != null) {
+    int[] almSnap = ci.alm;
+    if (al && almSnap != null) {
       int first = ci.almOn[0] ? 0 : 1;
-      String at = mgrAlarmText(ci, first) + (ci.almOn[0] && ci.almOn[1] ? "  +1" : "");
+      String at = mgrAlarmText(almSnap, first) + (ci.almOn[0] && ci.almOn[1] ? "  +1" : "");
       fill(190, 0, 0);
       textAlign(RIGHT, BASELINE);
       text(at, MGR_W - 20, y0 + 29);
@@ -235,9 +236,18 @@ void mgrSaveNamedDialog() {
         java.awt.Component parent = mgrFrameObj();
         String s = javax.swing.JOptionPane.showInputDialog(parent, "Name for this setup of all windows (for example Night run):", "Save setup as name", javax.swing.JOptionPane.PLAIN_MESSAGE);
         if (s == null) return;
-        s = s.trim().replaceAll("[^A-Za-z0-9 _\\-]", "_");
-        if (s.length() == 0) return;
+        s = s.trim().replaceAll("[^\\p{L}\\p{N} _\\-]", "_");           // letters of any language, digits, space, _ and -
         if (s.length() > 40) s = s.substring(0, 40);
+        s = s.trim();
+        if (s.length() == 0 || s.replaceAll("[_ ]", "").length() == 0) {
+          managerMessage("Save setup: the name needs at least one letter or digit");
+          return;
+        }
+        // names that Windows reserves, and the name of the automatic "last session" file
+        if (s.equalsIgnoreCase("last_session") || s.matches("(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])")) {
+          managerMessage("Save setup: \"" + s + "\" is a reserved name - choose another name");
+          return;
+        }
         File f = new File(mgrSetupsDir(), s + ".msetup");
         if (f.exists() && javax.swing.JOptionPane.showConfirmDialog(parent, "A setup named \"" + s + "\" already exists. Replace it?", "Save setup", javax.swing.JOptionPane.YES_NO_OPTION) != javax.swing.JOptionPane.YES_OPTION) return;
         mgrPendingSave = f;

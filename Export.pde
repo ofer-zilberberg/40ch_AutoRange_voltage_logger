@@ -126,6 +126,15 @@ class XlsxWriter {
     zos.closeEntry();
   }
 
+  // after an error: release the file handle (the half-written file is deleted by the caller)
+  void abort() {
+    try {
+      zos.close();
+    }
+    catch (Exception e) {
+    }
+  }
+
   void close() throws Exception {
     int n = sheetNames.size();
     StringBuilder ct = new StringBuilder();
@@ -207,9 +216,23 @@ String xlSafeSheet(String s, HashSet<String> used) {
 }
 
 // last "Device serial number X," found in the SYS logs of a folder (null = not a board folder)
+// The result is cached per folder until one of its SYS logs changes (size or time), so the export does not
+// re-read every SYS log of every folder each minute.
+java.util.concurrent.ConcurrentHashMap<String, String[]> xlSerialCache = new java.util.concurrent.ConcurrentHashMap<String, String[]>();
 String xlFolderSerial(File dir) {
   File[] fs = dir.listFiles();
   if (fs == null) return null;
+  StringBuilder sig = new StringBuilder();
+  for (File f : fs) if (f.isFile() && f.getName().startsWith("SYS-DATA_")) sig.append(f.getName()).append(':').append(f.length()).append(':').append(f.lastModified()).append(';');
+  String key = dir.getAbsolutePath();
+  String[] hit = xlSerialCache.get(key);
+  if (hit != null && hit[0].equals(sig.toString())) return hit[1].length() == 0 ? null : hit[1];
+  String ser = xlFolderSerialScan(fs);
+  xlSerialCache.put(key, new String[]{ sig.toString(), ser == null ? "" : ser });
+  return ser;
+}
+
+String xlFolderSerialScan(File[] fs) {
   Arrays.sort(fs, new Comparator<File>() {
     public int compare(File a, File b) {
       return Long.compare(a.lastModified(), b.lastModified());
@@ -232,12 +255,18 @@ String xlFolderSerial(File dir) {
 
 // "yyyy-MM-dd HH:mm:ss | text" lines of a SYS or manager log -> list of {Long t, String text}
 void xlParseTextLog(ArrayList<Object[]> out, File f) throws Exception {
+  xlParseTextLog(out, f, Long.MIN_VALUE, Long.MAX_VALUE);
+}
+
+// same, keeping only the lines whose own time stamp lies in [tLo, tHi) (seconds since XL_EPOCH)
+void xlParseTextLog(ArrayList<Object[]> out, File f, long tLo, long tHi) throws Exception {
   java.util.regex.Pattern rowP = java.util.regex.Pattern.compile("^(\\d{4}-\\d\\d-\\d\\d) (\\d\\d:\\d\\d:\\d\\d) \\| (.*)$");
   for (String line : xlReadText(f).split("\\r?\\n")) {
     java.util.regex.Matcher m = rowP.matcher(line);
     if (!m.matches()) continue;
     try {
       long t = java.time.temporal.ChronoUnit.SECONDS.between(XL_EPOCH, java.time.LocalDateTime.of(java.time.LocalDate.parse(m.group(1)), java.time.LocalTime.parse(m.group(2))));
+      if (t < tLo || t >= tHi) continue;
       out.add(new Object[]{ Long.valueOf(t), m.group(3).trim() });
     }
     catch (Exception ex) {
@@ -433,7 +462,27 @@ ArrayList<Object[]> xlBuildActivity(ArrayList<XlBoard> use, java.time.LocalDate 
 }
 
 // ---- the export itself (runs in a background thread) ---------------------------
+// Writes to "<name>.tmp" first and renames it over the target when complete, so a crash, power loss or error
+// never leaves a truncated .xlsx that looks up to date.
+volatile XlsxWriter xlOpenWriter = null;
 String xlExport(java.time.LocalDate from, java.time.LocalDate to, File out) throws Exception {
+  File tmp = new File(out.getParentFile(), out.getName() + ".tmp");
+  try {
+    String res = xlExportTo(from, to, tmp, out.getName());
+    xlOpenWriter = null;
+    java.nio.file.Files.move(tmp.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    return res;
+  }
+  catch (Exception e) {
+    XlsxWriter ow = xlOpenWriter;
+    xlOpenWriter = null;
+    if (ow != null) ow.abort();
+    tmp.delete();
+    throw e;
+  }
+}
+
+String xlExportTo(java.time.LocalDate from, java.time.LocalDate to, File out, String shownName) throws Exception {
   File root = new File(sketchPath("logs"));
   File[] dirs = root.listFiles();
   if (dirs == null) throw new Exception("There is no logs folder yet");
@@ -465,6 +514,8 @@ String xlExport(java.time.LocalDate from, java.time.LocalDate to, File out) thro
   }
 
   // 2) read the log files of the selected days
+  final long sysLo = java.time.temporal.ChronoUnit.SECONDS.between(XL_EPOCH, from.atStartOfDay());
+  final long sysHi = java.time.temporal.ChronoUnit.SECONDS.between(XL_EPOCH, to.plusDays(1).atStartOfDay());
   java.util.regex.Pattern fileP = java.util.regex.Pattern.compile("^(.+)_(\\d\\d)-(\\d\\d)-(\\d{4})\\.log$");
   for (XlBoard b : boards) {
     for (File d : b.dirs) {
@@ -481,9 +532,15 @@ String xlExport(java.time.LocalDate from, java.time.LocalDate to, File out) thro
         catch (Exception e) {
           continue;
         }
-        if (day.isBefore(from) || day.isAfter(to)) continue;
-        if (isSys) xlParseTextLog(b.sys, f);
-        else xlParseFile(b, f);
+        if (isSys) {
+          // SYS logs rotate per MONTH but are named after the day they were opened: read every SYS file that
+          // could overlap the range and keep only the lines whose own time stamp is inside it
+          if (day.isAfter(to) || day.isBefore(from.minusDays(32))) continue;
+          xlParseTextLog(b.sys, f, sysLo, sysHi);
+        } else {
+          if (day.isBefore(from) || day.isAfter(to)) continue;
+          xlParseFile(b, f);
+        }
       }
     }
     Collections.sort(b.samples, new Comparator<XlSample>() {
@@ -547,6 +604,7 @@ String xlExport(java.time.LocalDate from, java.time.LocalDate to, File out) thro
 
   // 4) write the workbook
   XlsxWriter xw = new XlsxWriter(out);
+  xlOpenWriter = xw;
   HashSet<String> sheetUsed = new HashSet<String>();
   int nb = use.size();
 
@@ -708,7 +766,7 @@ String xlExport(java.time.LocalDate from, java.time.LocalDate to, File out) thro
   xw.endSheet();
 
   xw.close();
-  return "OK: Excel file written: " + out.getName() + " (" + nb + " board(s), " + nRows + " rows" + (rowNo > 1048575 ? ", cut at the Excel row limit" : "") + ")";
+  return "OK: Excel file written: " + shownName + " (" + nb + " board(s), " + nRows + " rows" + (rowNo > 1048575 ? ", cut at the Excel row limit" : "") + ")";
 }
 
 // ---- dialogs (run on the AWT thread) ----------------------------------------------
@@ -757,7 +815,9 @@ String xlExportDaily(boolean auto) throws Exception {
   String lastErr = "", altName = "";
   java.time.LocalDate today = java.time.LocalDate.now();
   for (java.time.LocalDate day : days.keySet()) {
-    if (auto && !day.equals(today)) continue;
+    // auto: today's file, and yesterday's once more (the last minute before midnight is not in it yet);
+    // the "up to date" test below skips it as soon as the file is newer than the day's newest log
+    if (auto && !day.equals(today) && !day.equals(today.minusDays(1))) continue;
     String base = "ADC_" + day.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd"));
     File out = new File(mgrExportsDir(), base + ".xlsx");
     if (!day.equals(today) && out.exists() && out.lastModified() >= days.get(day).longValue()) {
@@ -772,7 +832,7 @@ String xlExportDaily(boolean auto) throws Exception {
       String msg = String.valueOf(ex.getMessage());
       if (msg.startsWith("No log data")) {
         noData++;
-      } else if (ex instanceof java.io.FileNotFoundException || msg.toLowerCase().contains("being used") || msg.toLowerCase().contains("denied")) {
+      } else if (ex instanceof java.io.FileNotFoundException || ex instanceof java.nio.file.FileSystemException || msg.toLowerCase().contains("being used") || msg.toLowerCase().contains("denied")) {
         if (auto) {
           lastErr = out.getName() + " is open in another program";
           errors++;
@@ -814,10 +874,12 @@ void xlAutoExport() {
         String res = xlExportDaily(true);
         if (!res.startsWith("OK:")) managerMessage(res);
       }
-      catch (Exception ex) {
-        println("Auto export: " + ex.getMessage());
+      catch (Throwable ex) {
+        println("Auto export: " + ex);
       }
-      xlBusy = false;
+      finally {
+        xlBusy = false;
+      }
     }
   }
   ).start();
@@ -862,6 +924,13 @@ void mgrFactoryDialog() {
   );
 }
 
+String mgrJoinNames(ArrayList<File> fs) {
+  StringBuilder sb = new StringBuilder();
+  for (int i = 0; i < fs.size() && i < 8; i++) sb.append(i > 0 ? ", " : "").append(fs.get(i).getName());
+  if (fs.size() > 8) sb.append(", ...");
+  return sb.toString();
+}
+
 void mgrPurgeDialog() {
   java.awt.EventQueue.invokeLater(new Runnable() {
     public void run() {
@@ -899,7 +968,11 @@ void mgrPurgeDialog() {
                 keepLogs++;
               }
             }
-            if (keepLogs == 0) deadDirs.add(d);                 // no recent log left: the folder (legend, setup files) goes too
+            // A folder is removed only when it holds nothing but .log files (no legend names, no setups), no window
+            // uses it now, and no recent log is left. Anything else the user may have saved there is never deleted.
+            boolean onlyLogs = true;
+            for (File f : fs) if (!f.isFile() || !f.getName().toLowerCase().endsWith(".log")) onlyLogs = false;
+            if (keepLogs == 0 && onlyLogs && !mgrNickInUse(d.getName())) deadDirs.add(d);
           }
         }
         File[] xs = mgrExportsDir().listFiles();                // exports/ADC_*.xlsx older than the limit
@@ -917,16 +990,15 @@ void mgrPurgeDialog() {
           return;
         }
         int r = javax.swing.JOptionPane.showConfirmDialog(parent, "Delete " + old.size() + " log file(s) and " + oldX.size() + " Excel export file(s), " + (bytes / 1024) + " KB, older than " + days + " days,\n"
-          + "and " + deadDirs.size() + " folder(s) that then hold no recent log (old nickname folders)?",
+          + "and " + deadDirs.size() + " empty old folder(s)" + (deadDirs.size() > 0 ? " (" + mgrJoinNames(deadDirs) + ")" : "") + "?",
           "Delete old logs", javax.swing.JOptionPane.YES_NO_OPTION, javax.swing.JOptionPane.WARNING_MESSAGE);
         if (r != javax.swing.JOptionPane.YES_OPTION) return;
         int n = 0, nd = 0, nx = 0;
         for (File f : old) if (f.delete()) n++;
         for (File f : oldX) if (f.delete()) nx++;
         for (File d : deadDirs) {
-          File[] rest = d.listFiles();
-          if (rest != null) for (File f : rest) if (f.isFile()) f.delete();                 // legend_names.txt, *.setup ...
-          if (d.delete()) nd++;
+          File[] rest = d.listFiles();                                                   // only old .log files are left here: they were deleted above
+          if (rest != null && rest.length == 0 && d.delete()) nd++;
         }
         managerMessage("OK: " + n + " old log file(s), " + nx + " Excel file(s) and " + nd + " folder(s) deleted");
       }
