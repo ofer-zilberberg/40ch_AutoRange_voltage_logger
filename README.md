@@ -83,7 +83,7 @@ Plug in the USB cable. The software finds the board, starts logging and draws th
 - Written automatically every minute and again when you close the program (on by default, switch it off in Tools → Auto-export Excel).
 - Sheets: **All boards**, **Events**, **Activity** (what the user did and when) and **Summary**.
 - Gaps in the data are collapsed into single rows, and each board is named in full (nickname and serial number).
-- No dialogs. If the file is open in Excel, a safe fallback name is used instead.
+- No dialogs. If the file is open in Excel, that export is skipped, a message is shown, and the next one (a minute later) updates the file. No extra files are created. Close the file in Excel before you close the program, so that the final export can be written.
 
 ### Housekeeping
 
@@ -154,7 +154,7 @@ Command line (enable `processing-java` once through Tools → Install "processin
 processing-java --sketch="<path>\Voltage_Logger_40ch" --output="<path>\build" --variant=windows-amd64 --export
 ```
 
-**Build the installer:** open `code/Voltage_Logger_40ch.iss` in Inno Setup, check the paths at the top, and compile.
+**Build the installer:** export the application first (the result must be in `windows-amd64` inside the project folder), then open `code/Voltage_Logger_40ch.iss` in Inno Setup and compile (Ctrl+F9). All paths in the script are relative to the project folder, and the installer is written to `installer/`.
 
 | File                      | Content                                                                      |
 | ------------------------- | ---------------------------------------------------------------------------- |

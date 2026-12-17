@@ -1,32 +1,28 @@
-# runtime data
+# Processing export output (contains the embedded Java runtime) and installers
+# (installers are published as GitHub Release assets, never committed)
+windows-*/
+linux-*/
+macos-*/
+application.*/
+installer/
+build/
+source/
+
+# Created by Processing itself
+sketch.properties
+
+# runtime data written by the program
 logs/
 exports/
 setups/
 *.log
 
-# Processing export output (contains the embedded Java runtime, ~170 MB)
-windows-amd64/
-windows-*/
-linux-*/
-macos-*/
-application.*/
-build/
-source/
-
-# compiled installers (publish via GitHub Releases; GitHub rejects files > 100 MB)
-installer/*.exe
-installer/Output/
-*.msi
+# local release helpers and notes
+publish*.ps1
+publish*.sh
+check_publish*.sh
+files*.txt
 
 # OS / editor
 Thumbs.db
 .DS_Store
-files.txt
-publish.ps1
-windows-arm64/
-windows-i586/
-installer/
-exports/
-publish*.ps1
-publish*.sh
-files*.txt

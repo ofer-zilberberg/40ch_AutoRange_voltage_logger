@@ -5,7 +5,8 @@
 #define MyAppName      "Voltage Logger 40ch"
 #define MyAppVersion   "1.2"
 #define MyAppPublisher "Chehano"
-#define ProjectDir     "D:\Users\ofer_\Documents\Processing\ADC_USB_MULTI"
+; The project folder is the parent of the folder that holds this script (code\), so no personal path is needed.
+#define ProjectDir     RemoveBackslash(ExtractFilePath(RemoveBackslash(SourcePath)))
 #define ExportDir      ProjectDir + "\windows-amd64"
 ; Processing names the exported .exe after the sketch FOLDER (ADC_USB_MULTI.exe here, Voltage_Logger_40ch.exe if the
 ; folder is renamed as the README describes). Use whichever the export produced, so the shortcuts always work.
@@ -18,8 +19,7 @@
 #endif
 
 [Setup]
-; IMPORTANT: if your previous installer (ADC_40ch_USB_Logger_Setup_1.0.exe) was built
-; from another .iss (check code\publish.ps1), copy its AppId here so this one upgrades it.
+; Keep this AppId unchanged: it is what lets a new installer upgrade an existing installation.
 AppId={{5A1C9E7B-3D42-4F86-A0B5-7E2D91C4F6A8}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
@@ -57,13 +57,12 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; The exported app. The JDK extras (jmods, headers, src.zip) are not needed at runtime
-; and make the installer much bigger; remove the Excludes line if you want everything.
-Source: "{#ExportDir}\*"; DestDir: "{app}"; Excludes: "\java\jmods\*,\java\include\*,\java\lib\src.zip"; Flags: ignoreversion recursesubdirs createallsubdirs
+; The exported app. Not needed at runtime and left out: the JDK extras (jmods, headers, src.zip, ct.sym)
+; and Processing's "source" folder (copy of the sketch source). Remove the Excludes line to install everything.
+Source: "{#ExportDir}\*"; DestDir: "{app}"; Excludes: "\java\jmods\*,\java\include\*,\java\lib\src.zip,\java\lib\ct.sym,\source\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Icon, documents
 Source: "{#ProjectDir}\code\Analog_Logger.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectDir}\docs\Voltage_Logger_40ch_User_Manual.docx"; DestDir: "{app}\docs"; Flags: ignoreversion
-Source: "{#ProjectDir}\README.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#ProjectDir}\LICENSE"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#ProjectDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 

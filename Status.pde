@@ -14,35 +14,91 @@ float vw() {
   return width / mgrS;
 }
 float vh() {
-  return height / mgrS;
+  return height / mgrS - MENU_H;                          // height of the area below the menu strip
 }
 float mx() {
   return mouseX / mgrS;
 }
 float my() {
-  return mouseY / mgrS;
+  return mouseY / mgrS - MENU_H;                          // 0 = top of the area below the menu strip (negative = on the strip)
 }
-java.awt.MenuBar mgrMenuBar = null;
+// ---- menu strip: File / View / Tools drawn at the top of the canvas; a click opens a Swing pop-up menu ----
+static final int MENU_H = 26;                              // height of the strip (before scaling)
+final String[] MENU_T = { "File", "View", "Tools" };
+final float[]  MENU_X = { 6, 62, 118 };
+final float    MENU_W = 54;
+javax.swing.JPopupMenu[] mgrPopups = null;
+java.awt.Font mgrMenuFont = null;
 float lastMenuS = 1;
 
-// the menu bar (File / View / Tools) gets a larger font when the window is maximized
-void setMenuFontRec(java.awt.MenuComponent mc, java.awt.Font f) {
-  mc.setFont(f);
-  if (mc instanceof java.awt.Menu) {
-    java.awt.Menu mn = (java.awt.Menu) mc;
-    for (int i = 0; i < mn.getItemCount(); i++) setMenuFontRec(mn.getItem(i), f);
+void mgrDrawMenuStrip() {
+  noStroke();
+  fill(222);
+  rect(0, 0, vw(), MENU_H);
+  stroke(180);
+  line(0, MENU_H - 1, vw(), MENU_H - 1);
+  noStroke();
+  float rx = mouseX / mgrS, ry = mouseY / mgrS;
+  textSize(14);
+  for (int i = 0; i < MENU_T.length; i++) {
+    boolean over = rx >= MENU_X[i] && rx < MENU_X[i] + MENU_W && ry >= 0 && ry < MENU_H - 1;
+    if (over) {
+      fill(200, 214, 240);
+      rect(MENU_X[i], 2, MENU_W, MENU_H - 5, 3);
+    }
+    fill(20);
+    textAlign(CENTER, CENTER);
+    text(MENU_T[i], MENU_X[i] + MENU_W / 2, MENU_H / 2 - 1);
+  }
+  textAlign(LEFT, BASELINE);
+}
+
+// click on the strip: open that menu under its title (returns true when the click was on the strip)
+boolean mgrMenuStripClick() {
+  float rx = mouseX / mgrS, ry = mouseY / mgrS;
+  if (ry >= MENU_H) return false;
+  for (int i = 0; i < MENU_T.length; i++) {
+    if (rx >= MENU_X[i] && rx < MENU_X[i] + MENU_W && mgrPopups != null) {
+      final javax.swing.JPopupMenu pm = mgrPopups[i];
+      final int px = round(MENU_X[i] * mgrS), py = round((MENU_H - 1) * mgrS);
+      final Object nat = surface.getNative();
+      java.awt.EventQueue.invokeLater(new Runnable() {
+        public void run() {
+          try {
+            if (nat instanceof java.awt.Component) pm.show((java.awt.Component) nat, px, py);
+          }
+          catch (Exception e) {
+          }
+        }
+      }
+      );
+      break;
+    }
+  }
+  return true;
+}
+
+// the menu font gets larger when the window is maximized (applies to the items, also those added later)
+void setMenuFontRec(java.awt.Component c, java.awt.Font f) {
+  c.setFont(f);
+  if (c instanceof javax.swing.JMenu) {
+    javax.swing.JMenu mn = (javax.swing.JMenu) c;
+    mn.getPopupMenu().setFont(f);
+    for (java.awt.Component x : mn.getMenuComponents()) setMenuFontRec(x, f);
+  } else if (c instanceof javax.swing.JPopupMenu) {
+    for (java.awt.Component x : ((javax.swing.JPopupMenu) c).getComponents()) setMenuFontRec(x, f);
   }
 }
 
 void mgrMenuFontUpdate() {
-  if (mgrMenuBar == null || abs(mgrS - lastMenuS) < 0.1f) return;
+  if (mgrPopups == null || abs(mgrS - lastMenuS) < 0.1f) return;
   lastMenuS = mgrS;
   final java.awt.Font f = new java.awt.Font("Dialog", java.awt.Font.PLAIN, round(constrain(13 * mgrS, 13, 26)));
+  mgrMenuFont = f;
   java.awt.EventQueue.invokeLater(new Runnable() {
     public void run() {
       try {
-        mgrMenuBar.setFont(f);
-        for (int i = 0; i < mgrMenuBar.getMenuCount(); i++) setMenuFontRec(mgrMenuBar.getMenu(i), f);
+        for (javax.swing.JPopupMenu pm : mgrPopups) setMenuFontRec(pm, f);
       }
       catch (Exception e) {
       }
@@ -52,7 +108,7 @@ void mgrMenuFontUpdate() {
 }
 
 void mgrUpdateScale() {
-  float bw = plotOn ? PLOT_W : MGR_W, bh = plotOn ? PLOT_H : MGR_H;
+  float bw = plotOn ? PLOT_W : MGR_W, bh = (plotOn ? PLOT_H : MGR_H) + MENU_H;
   mgrS = constrain(min(width / bw, height / bh), 1f, 2.2f);
 }
 
@@ -187,7 +243,7 @@ void mgrToggleWindow(ChildInfo ci) {
 // =============================================================================
 // NAMED SETUPS
 // =============================================================================
-java.awt.Menu mNamed;
+javax.swing.JMenu mNamed;
 String namedMenuKey = "#not built yet#";
 long lastNamedMs = -10000;
 
@@ -216,11 +272,13 @@ void mgrRefreshNamedMenu() {
       try {
         mNamed.removeAll();
         if (names.size() == 0) {
-          java.awt.MenuItem none = new java.awt.MenuItem("(no named setups saved yet)");
+          javax.swing.JMenuItem none = new javax.swing.JMenuItem("(no named setups saved yet)");
           none.setEnabled(false);
           mNamed.add(none);
         }
         for (String n : names) mNamed.add(mgrMenuItem(n, "NSETUP:" + n));
+        if (mgrMenuFont != null) setMenuFontRec(mNamed, mgrMenuFont);
+        mNamed.applyComponentOrientation(java.awt.ComponentOrientation.LEFT_TO_RIGHT);
       }
       catch (Exception e) {
       }

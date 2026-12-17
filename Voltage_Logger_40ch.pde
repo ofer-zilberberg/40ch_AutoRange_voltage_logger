@@ -59,7 +59,7 @@ public void settings() {
     oneShot = "1".equals(System.getProperty("adc.oneshot"));
     size(1200, 800);                    // must equal VIRT_W x VIRT_H
   } else {
-    size(540, 300);                     // must equal MGR_W x MGR_H
+    size(540, 300 + MENU_H);            // must equal MGR_W x (MGR_H + MENU_H): the menu strip is part of the canvas
   }
 }
 
@@ -225,7 +225,7 @@ long      managerMsgMs    = 0;
 boolean   autoTilePending = false;
 boolean   allOnTop        = false;
 GButton   btnAdd;
-java.awt.CheckboxMenuItem miTop;
+javax.swing.JCheckBoxMenuItem miTop;
 ConcurrentLinkedQueue<String> menuCmds = new ConcurrentLinkedQueue<String>();   // menu clicks (AWT thread) -> draw()
 
 synchronized ArrayList<ChildInfo> mgrChildren() {
@@ -322,7 +322,7 @@ void mgrDraw() {
     if (allUp) {
       autoPlotPending = false;
       mgrSetPlot(true);
-      if (miAutoXl != null) miAutoXl.setState(autoExportOn);
+      if (miAutoXl != null) miAutoXl.setSelected(autoExportOn);
     }
   }
   if (autoExportOn && millis() - lastAutoXlMs > 60000) {     // keep today's Excel file up to date
@@ -370,6 +370,8 @@ void mgrDraw() {
   mgrMenuFontUpdate();
   pushMatrix();
   scale(mgrS);                                          // maximized window = larger fonts and rows
+  mgrDrawMenuStrip();                                   // File / View / Tools (own menu strip: always left-aligned)
+  translate(0, MENU_H);                                 // everything below is drawn under the strip
   mgrDrawStatus(cs);
   if (plotOn) mgrDrawPlot(cs);
   if (managerMsg.length() > 0 && millis() - managerMsgMs < 10000) {
@@ -551,6 +553,7 @@ void mgrCollectPoll() {
   if (all || millis() - collectStartMs > 3000) {
     int mode = collectMode;
     collectMode = 0;
+    if (mode == 2 && !all) return;                 // automatic "last session" save: a window did not answer in time -> keep the previous complete file
     boolean ok = mgrWriteSetupFile(collectTarget);
     if (mode == 1) {
       if (!ok) managerMessage("Save setup failed");
@@ -819,7 +822,12 @@ void mgrStartReader(final java.net.Socket s) {
               mgrBroadcastOwned();
             }
           } else if (ci != null) {
-            mgrHandleChildMsg(ci, p);
+            try {
+              mgrHandleChildMsg(ci, p);
+            }
+            catch (Exception ex) {                   // one bad message must not end the link to this board window
+              mgrAct("Bad message from window #" + (ci.id + 1) + " ignored (" + p[0] + "): " + ex);
+            }
           }
         }
       }
@@ -931,12 +939,19 @@ void mgrShutdown() {
   mgrAct("Manager exit");
   if (autoExportOn) {                                         // last export of today's file (max 4 s)
     try {
+      long waitEnd = System.currentTimeMillis() + 4000;       // a periodic export may still be running: let it finish first
+      while (xlBusy && System.currentTimeMillis() < waitEnd) Thread.sleep(50);
+      if (xlBusy) throw new Exception("periodic export still running");   // never write the same temp file twice
+      xlBusy = true;                                          // blocks a new periodic export while the last one runs
       Thread xt = new Thread(new Runnable() {
         public void run() {
           try {
             xlExportDaily(true);
           }
           catch (Exception e) {
+          }
+          finally {
+            xlBusy = false;
           }
         }
       }
@@ -1036,7 +1051,7 @@ boolean notifyOn = true;
 boolean autoPlotPending = false;       // more than one board at start: open the combined plot once the windows are ready
 boolean autoExportOn = true;           // periodic Excel export of today's file (on by default; Tools > Auto-export Excel switches it off)
 long    lastAutoXlMs = 0;
-java.awt.CheckboxMenuItem miAutoXl;
+javax.swing.JCheckBoxMenuItem miAutoXl;
 long lastCloseAllMs = -100000;
 boolean openAllPending = false;
 
@@ -1063,8 +1078,8 @@ void mgrOpenAllConnected() {
   spawnHidden = false;
   if (free.size() > room) managerMessage(free.size() + " boards found, only " + MAX_DEVICES + " windows are supported");
 }
-java.awt.CheckboxMenuItem miNotify;
-java.awt.CheckboxMenuItem miPlot;
+javax.swing.JCheckBoxMenuItem miNotify;
+javax.swing.JCheckBoxMenuItem miPlot;
 
 // beep and message when a board stays disconnected for ~10 s
 void mgrNotifyCheck() {
@@ -1085,8 +1100,8 @@ void mgrNotifyCheck() {
   }
 }
 
-java.awt.MenuItem mgrMenuItem(String label, final String cmd) {
-  java.awt.MenuItem mi = new java.awt.MenuItem(label);
+javax.swing.JMenuItem mgrMenuItem(String label, final String cmd) {
+  javax.swing.JMenuItem mi = new javax.swing.JMenuItem(label);
   mi.addActionListener(new java.awt.event.ActionListener() {
     public void actionPerformed(java.awt.event.ActionEvent e) {
       menuCmds.add(cmd);
@@ -1096,22 +1111,31 @@ java.awt.MenuItem mgrMenuItem(String label, final String cmd) {
   return mi;
 }
 
+// check-box item: the command is sent only when the USER clicks it (setSelected() from the program fires no action)
+javax.swing.JCheckBoxMenuItem mgrCheckItem(String label, boolean on, final String cmdOn, final String cmdOff) {
+  final javax.swing.JCheckBoxMenuItem ci = new javax.swing.JCheckBoxMenuItem(label, on);
+  ci.addActionListener(new java.awt.event.ActionListener() {
+    public void actionPerformed(java.awt.event.ActionEvent e) {
+      menuCmds.add(ci.isSelected() ? cmdOn : cmdOff);
+    }
+  }
+  );
+  return ci;
+}
+
+// The menus are Swing pop-up menus opened from a strip drawn at the top of the manager canvas (mgrDrawMenuStrip).
+// The native Windows menu bar was not used: on a PC whose keyboard language is Hebrew/Arabic it is built right-to-left
+// (items on the right) and Java cannot override that. Swing menus follow ComponentOrientation, set to LEFT_TO_RIGHT here.
 void mgrBuildMenu() {
   try {
-    Object nat = surface.getNative();
-    if (!(nat instanceof processing.awt.PSurfaceAWT.SmoothCanvas)) return;
-    java.awt.Frame fr = ((processing.awt.PSurfaceAWT.SmoothCanvas) nat).getFrame();
-    fr.setComponentOrientation(java.awt.ComponentOrientation.LEFT_TO_RIGHT);   // menu bar: File View Tools from the LEFT
-    java.awt.MenuBar mb = new java.awt.MenuBar();
-    mgrMenuBar = mb;
-
-    java.awt.Menu mFile = new java.awt.Menu("File");
+    javax.swing.JPopupMenu mFile = new javax.swing.JPopupMenu();
     mFile.add(mgrMenuItem("Select boards...", "ADD"));
     mFile.addSeparator();
     mFile.add(mgrMenuItem("Save setup (all windows)...", "SAVE"));
     mFile.add(mgrMenuItem("Recall setup (all windows)...", "RECALL"));
     mFile.add(mgrMenuItem("Save setup as name...", "SAVENAME"));
-    mNamed = new java.awt.Menu("Recall named setup");
+    mNamed = new javax.swing.JMenu("Recall named setup");
+    mNamed.getPopupMenu().setLightWeightPopupEnabled(false);
     mFile.add(mNamed);
     mFile.addSeparator();
     mFile.add(mgrMenuItem("Open log folder", "OPENLOGS"));
@@ -1120,29 +1144,17 @@ void mgrBuildMenu() {
     mFile.addSeparator();
     mFile.add(mgrMenuItem("Exit", "EXIT"));
 
-    java.awt.Menu mView = new java.awt.Menu("View");
-    miTop = new java.awt.CheckboxMenuItem("Always on top");
-    miTop.addItemListener(new java.awt.event.ItemListener() {
-      public void itemStateChanged(java.awt.event.ItemEvent e) {
-        menuCmds.add(miTop.getState() ? "TOP1" : "TOP0");
-      }
-    }
-    );
+    javax.swing.JPopupMenu mView = new javax.swing.JPopupMenu();
+    miTop = mgrCheckItem("Always on top", false, "TOP1", "TOP0");
     mView.add(miTop);
-    miPlot = new java.awt.CheckboxMenuItem("Combined plot (all boards)");
-    miPlot.addItemListener(new java.awt.event.ItemListener() {
-      public void itemStateChanged(java.awt.event.ItemEvent e) {
-        menuCmds.add(miPlot.getState() ? "PLOT1" : "PLOT0");
-      }
-    }
-    );
+    miPlot = mgrCheckItem("Combined plot (all boards)", plotOn, "PLOT1", "PLOT0");
     mView.add(miPlot);
     mView.addSeparator();
     mView.add(mgrMenuItem("Cascade", "CASCADE"));
     mView.add(mgrMenuItem("Tile", "TILE"));
     mView.add(mgrMenuItem("Bring all to front", "FRONT"));
 
-    java.awt.Menu mTools = new java.awt.Menu("Tools");
+    javax.swing.JPopupMenu mTools = new javax.swing.JPopupMenu();
     mTools.add(mgrMenuItem("Start ADC logging (all windows)", "LOGON"));
     mTools.add(mgrMenuItem("Stop ADC logging (all windows)", "LOGOFF"));
     mTools.addSeparator();
@@ -1152,28 +1164,19 @@ void mgrBuildMenu() {
     mTools.addSeparator();
     mTools.add(mgrMenuItem("Delete old logs...", "PURGE"));
     mTools.addSeparator();
-    miAutoXl = new java.awt.CheckboxMenuItem("Auto-export Excel (every 1 min)", autoExportOn);
-    miAutoXl.addItemListener(new java.awt.event.ItemListener() {
-      public void itemStateChanged(java.awt.event.ItemEvent e) {
-        menuCmds.add(miAutoXl.getState() ? "AUTOXL1" : "AUTOXL0");
-      }
-    }
-    );
+    miAutoXl = mgrCheckItem("Auto-export Excel (every 1 min)", autoExportOn, "AUTOXL1", "AUTOXL0");
     mTools.add(miAutoXl);
-    miNotify = new java.awt.CheckboxMenuItem("Notify on disconnect", true);
-    miNotify.addItemListener(new java.awt.event.ItemListener() {
-      public void itemStateChanged(java.awt.event.ItemEvent e) {
-        menuCmds.add(miNotify.getState() ? "NOTIFY1" : "NOTIFY0");
-      }
-    }
-    );
+    miNotify = mgrCheckItem("Notify on disconnect", true, "NOTIFY1", "NOTIFY0");
     mTools.add(miNotify);
 
-    mb.add(mFile);
-    mb.add(mView);
-    mb.add(mTools);
-    fr.setMenuBar(mb);
-    surface.setSize(MGR_W, MGR_H);       // the menu bar takes height: restore the canvas size
+    mgrPopups = new javax.swing.JPopupMenu[]{ mFile, mView, mTools };
+    for (javax.swing.JPopupMenu pm : mgrPopups) {
+      pm.setLightWeightPopupEnabled(false);              // the canvas is a heavy-weight component: the menu must be one too
+      pm.applyComponentOrientation(java.awt.ComponentOrientation.LEFT_TO_RIGHT);
+    }
+    mgrMenuFont = new java.awt.Font("Dialog", java.awt.Font.PLAIN, 13);
+    for (javax.swing.JPopupMenu pm : mgrPopups) setMenuFontRec(pm, mgrMenuFont);
+    surface.setSize(MGR_W, MGR_H + MENU_H);
   }
   catch (Exception e) {
     println("Menu not available: " + e.getMessage());

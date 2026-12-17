@@ -953,10 +953,12 @@ void mousePressed() {
       mouseY >= alarmFieldY[i] &&
       mouseY <= alarmFieldY[i] + ALARM_FIELD_H);
     if (hit) {
-      // Start editing this field
-      alarmThresholdEditing[i] = true;
-      alarmThresholdEdit[i]    = alarmThresholdStr[i];
-      alarmThresholdCursor[i]  = alarmThresholdEdit[i].length();
+      // Start editing this field (only once: a click inside an active field must keep the typed text)
+      if (!alarmThresholdEditing[i]) {
+        alarmThresholdEditing[i] = true;
+        alarmThresholdEdit[i]    = alarmThresholdStr[i];
+        alarmThresholdCursor[i]  = alarmThresholdEdit[i].length();
+      }
     } else {
       // Commit if we were editing and clicked away
       if (alarmThresholdEditing[i]) {
@@ -971,10 +973,12 @@ void mousePressed() {
       mouseY >= OutFieldY[i] &&
       mouseY <= OutFieldY[i] + Out_FIELD_H);
     if (hit) {
-      // Start editing this field
-      OutThresholdEditing[i] = true;
-      OutThresholdEdit[i]    = OutThresholdStr[i];
-      OutThresholdCursor[i]  = OutThresholdEdit[i].length();
+      // Start editing this field (only once: a click inside an active field must keep the typed text)
+      if (!OutThresholdEditing[i]) {
+        OutThresholdEditing[i] = true;
+        OutThresholdEdit[i]    = OutThresholdStr[i];
+        OutThresholdCursor[i]  = OutThresholdEdit[i].length();
+      }
     } else {
       // Commit if we were editing and clicked away
       if (OutThresholdEditing[i]) {
@@ -1251,6 +1255,11 @@ void resetLegendUser() {
 
 // Validate and commit an edited threshold value
 void commitAlarmThreshold(int i) {
+  if (!alarmCfgRx) {                                // board set-up not read yet: never write the unread defaults to the board
+    updateAlarmGUIFromALR();
+    alarmThresholdEdit[i] = alarmThresholdStr[i];
+    return;
+  }
   try {
     float val     = Float.parseFloat(alarmThresholdEdit[i].trim());
     int   encoded = Math.round(val * 1000.0f);
@@ -1338,6 +1347,11 @@ void drawOutThresholdFields() {
 
 // Validate and commit an edited threshold value
 void commitOutThreshold(int i) {
+  if (!outCfgRx) {                                  // board set-up not read yet: never write the unread defaults to the board
+    updateOutGUIFromOUT();
+    OutThresholdEdit[i] = OutThresholdStr[i];
+    return;
+  }
   try {
     // =========== D/A 0-5V to use 4 digits ==============
     float factor=1000.0;
@@ -1348,6 +1362,11 @@ void commitOutThreshold(int i) {
       encoded = constrain(encoded, 20, 59990);
       OUT[i]                 = encoded;
       OutThresholdStr[i]   = String.format(java.util.Locale.US, "%.4f", encoded / factor);
+      OutThresholdEdit[i]   = OutThresholdStr[i];
+      OutThresholdCursor[i] = OutThresholdStr[i].length();
+      logSys("Out "+i+" D/A value changed to:"+ OutThresholdStr[i]);
+      logDebug("Out "+i+" D/A value changed to:"+ OutThresholdStr[i]);
+      if (isConnected()) queueGuiFrame(buildOutWriteFrame());   // was missing: the value was never sent to the board
     } else {                                      // if in OUT modes.
       factor = 1000.0;
       int   encoded = Math.round(val * factor);
@@ -2294,6 +2313,12 @@ void parseOutFrame(byte[] buf) {
 }
 
 void updateOutGUIFromOUT() {
+  // The output types are set FIRST: the threshold text below (4 digits for D/A 0-5V, 3 for the others)
+  // must be formatted with the type the board reports now, not with the previous selection.
+  int mt1 = (OUT[3] >> 8) & 0x07;
+  int mt0 = (OUT[2] >> 8) & 0x07;
+  OutTypeDrop[0].setSelected(constrain(mt0, 0, 3));
+  OutTypeDrop[1].setSelected(constrain(mt1, 0, 3));
   // ======== section to support D/A 0-5V output =============
   float t0, t1;
   String s0, s1;
@@ -2333,10 +2358,6 @@ void updateOutGUIFromOUT() {
   OutHystDrop[0].setSelected(constrain(h0, 0, 4));
   OutHystDrop[1].setSelected(constrain(h1, 0, 4));
 
-  int m1 = (OUT[3] >> 8) & 0x07;
-  int m0 = (OUT[2] >> 8) & 0x07;
-  OutTypeDrop[0].setSelected(constrain(m0, 0, 3));
-  OutTypeDrop[1].setSelected(constrain(m1, 0, 3));
 }
 
 // =============================================================================
@@ -2867,6 +2888,7 @@ public void handleRangeDropEvents(GDropList source, GEvent event) {
 
 public void handleAlarmChannelEvents(GDropList source, GEvent event) {
   if (event != GEvent.SELECTED) return;
+  if (!alarmCfgRx) { updateAlarmGUIFromALR(); return; }   // board set-up not read yet: never write the unread defaults to the board
   try {
     encodeAlarmConfigFromUI();
     logDebug("Alarm channel changed, A1="+alarmChannelDrop[0].getSelectedText() + "A2="+alarmChannelDrop[1].getSelectedText());
@@ -2881,6 +2903,7 @@ public void handleAlarmChannelEvents(GDropList source, GEvent event) {
 
 public void handleAlarmDirectionEvents(GDropList source, GEvent event) {
   if (event != GEvent.SELECTED) return;
+  if (!alarmCfgRx) { updateAlarmGUIFromALR(); return; }   // board set-up not read yet: never write the unread defaults to the board
   try {
     int number=0;
     boolean OK=true;
@@ -2924,6 +2947,7 @@ public void handleAlarmDirectionEvents(GDropList source, GEvent event) {
 
 public void handleAlarmHystEvents(GDropList source, GEvent event) {
   if (event != GEvent.SELECTED) return;
+  if (!alarmCfgRx) { updateAlarmGUIFromALR(); return; }   // board set-up not read yet: never write the unread defaults to the board
   try {
     int number=0;
     boolean OK=true;
@@ -2967,6 +2991,7 @@ public void handleAlarmHystEvents(GDropList source, GEvent event) {
 
 public void handleOutChannelEvents(GDropList source, GEvent event) {
   if (event != GEvent.SELECTED) return;
+  if (!outCfgRx) { updateOutGUIFromOUT(); return; }        // board set-up not read yet: never write the unread defaults to the board
   try {
     int number=0;
     if (source == OutChannelDrop[0]) {  // check what triggered the event.
@@ -2987,6 +3012,7 @@ public void handleOutChannelEvents(GDropList source, GEvent event) {
 
 public void handleOutDirectionEvents(GDropList source, GEvent event) {
   if (event != GEvent.SELECTED) return;
+  if (!outCfgRx) { updateOutGUIFromOUT(); return; }        // board set-up not read yet: never write the unread defaults to the board
   try {
     // ==========test conflict ===========
     int number=0;
@@ -3033,6 +3059,7 @@ public void handleOutDirectionEvents(GDropList source, GEvent event) {
 
 public void handleOutHystEvents(GDropList source, GEvent event) {
   if (event != GEvent.SELECTED) return;
+  if (!outCfgRx) { updateOutGUIFromOUT(); return; }        // board set-up not read yet: never write the unread defaults to the board
   try {
     // ========= add conflict checking ============
     int number=0;
@@ -3082,6 +3109,7 @@ public void handleOutHystEvents(GDropList source, GEvent event) {
 
 public void handleOutTypeEvents(GDropList source, GEvent event) {
   if (event != GEvent.SELECTED) return;
+  if (!outCfgRx) { updateOutGUIFromOUT(); return; }        // board set-up not read yet: never write the unread defaults to the board
   try {
     encodeOutConfigFromUI();
     int number=0;
@@ -3145,14 +3173,16 @@ public void escButtonClicked(GButton source, GEvent event) {
 // --------------------------------------------------
 public void confirmFactoryButtonClicked(GButton source, GEvent event) {
   if (event != GEvent.CLICKED) return;
-  resetLegendUser();
-  if (!isConnected()) {
+  if (!isConnected()) {                             // nothing can be sent: leave the channel names untouched and say so
+    logSys("Factory Default NOT sent: the board is not connected");
+    logDebug("Factory Default NOT sent: the board is not connected");
     if (confirmWin != null) {
       confirmWin.close();
       confirmWin = null;
     }
     return;
   }
+  resetLegendUser();
   logDebug("Factory Default sent");
   logSys("Factory Default sent");
   println(year() + ":" + month() + ":" + day() + "; " + hour()+ ":" + minute()+ ":" + second()+ "- "+"User send Factory Default");

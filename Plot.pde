@@ -159,7 +159,7 @@ float plotX(long t, long tmin, long tmax) {
 void mgrSetPlot(final boolean on) {
   java.awt.Rectangle wa = mgrWorkArea();
   final int nw = on ? max(MGR_W + 300, min(PLOT_W, wa.width - 20)) : MGR_W;
-  final int nh = on ? max(MGR_H + 250, min(PLOT_H, wa.height - 110)) : MGR_H;
+  final int nh = (on ? max(MGR_H + 250, min(PLOT_H, wa.height - 110)) : MGR_H) + MENU_H;   // + the menu strip
   java.awt.EventQueue.invokeLater(new Runnable() {
     public void run() {
       surface.pauseThread();                       // never resize while the draw thread renders
@@ -180,7 +180,7 @@ void mgrSetPlot(final boolean on) {
       } else {
         managerMessage("Combined plot: window busy, try again");
       }
-      if (miPlot != null) miPlot.setState(plotOn);
+      if (miPlot != null) miPlot.setSelected(plotOn);
       surface.resumeThread();
       mgrFrontUntil = millis() + 1500;
     }
@@ -557,6 +557,7 @@ void mgrDrawPlot(ArrayList<ChildInfo> cs) {
 
 // ---- mouse ---------------------------------------------------------------------------------------------
 void mgrMousePressed() {
+  if (mgrMenuStripClick()) return;                       // File / View / Tools strip
   if (mgrRowClick()) return;                             // a click on a board row of the status list
   if (!plotOn || vw() < 800) return;
   ArrayList<ChildInfo> cs = mgrChildren();
